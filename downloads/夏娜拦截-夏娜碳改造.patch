@@ -5,6 +5,31 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/.gitignore shana219new
 +build/
 +app/build/
 +.gradle/
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/build.gradle.kts shana219new/app/build.gradle.kts
+--- shana219/app/build.gradle.kts	2026-12-24 22:50:15.000000000 +0800
++++ shana219new/app/build.gradle.kts	2026-12-28 00:01:09.831027154 +0800
+@@ -29,6 +29,7 @@
+         compose = true
+     }
+ 
++
+     signingConfigs {
+         create("shana") {
+             storeFile = file("/root/workspace/shana-tan/keystore.jks")
+@@ -55,6 +56,13 @@
+     }
+ }
+ 
++// 每次构建：重新随机混淆 + 用 clang 编 libshana.so（tools/build_so.sh）
++tasks.register<Exec>("buildNative") {
++    workingDir = rootProject.projectDir
++    commandLine("bash", "tools/build_so.sh")
++}
++tasks.named("preBuild") { dependsOn("buildNative") }
++
+ dependencies {
+     implementation("androidx.activity:activity-compose:1.13.0")
+     implementation("androidx.core:core-splashscreen:1.2.0")
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/AndroidManifest.xml shana219new/app/src/main/AndroidManifest.xml
 --- shana219/app/src/main/AndroidManifest.xml	2026-12-24 20:11:38.000000000 +0800
 +++ shana219new/app/src/main/AndroidManifest.xml	2026-12-25 01:53:43.924999440 +0800
@@ -1868,6 +1893,125 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +        return null;
 +    }
 +}
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/Integrity.java shana219new/app/src/main/java/com/shana/tan/Integrity.java
+--- shana219/app/src/main/java/com/shana/tan/Integrity.java	1970-01-01 08:00:00.000000000 +0800
++++ shana219new/app/src/main/java/com/shana/tan/Integrity.java	2026-12-27 23:59:04.155027202 +0800
+@@ -0,0 +1,115 @@
++package com.shana.tan;
++
++import android.content.Context;
++import android.content.pm.PackageInfo;
++import android.content.pm.PackageManager;
++import android.content.pm.Signature;
++
++import java.io.BufferedReader;
++import java.io.FileReader;
++import java.security.MessageDigest;
++
++/**
++ * 防重打包 / 防调试 / 防 Frida。
++ * 命中一个就把 bad() 置 true —— 云端规则的地址就不给了（云端获取会报「环境异常」）。
++ */
++public final class Integrity {
++
++    /** 自家签名证书的 SHA-256（/root/workspace/shana-tan/keystore.jks 里那把）。改签名要同步改这里。 */
++    private static final String SIG_SHA256 =
++            "890259C29CBA207B0134F3284111604ECA40A74DA7286E96971BC91B72FEF6F4";
++
++    private static volatile boolean sBad = false;
++    private static volatile boolean sDone = false;
++
++    private Integrity() {
++    }
++
++    public static boolean bad() {
++        return sBad;
++    }
++
++    public static void check(Context ctx) {
++        if (sDone) return;
++        sDone = true;
++        boolean bad = false;
++        try {
++            if (!sigOk(ctx)) bad = true;
++        } catch (Throwable t) {
++            bad = true;
++        }
++        try {
++            if (tracerPid() != 0) bad = true;
++        } catch (Throwable ignore) {
++        }
++        try {
++            if (fridaMaps()) bad = true;
++        } catch (Throwable ignore) {
++        }
++        try {
++            if (xposed()) bad = true;
++        } catch (Throwable ignore) {
++        }
++        sBad = bad;
++    }
++
++    /** 当前 APK 的签名证书是不是我们那把。 */
++    private static boolean sigOk(Context ctx) throws Exception {
++        PackageManager pm = ctx.getPackageManager();
++        PackageInfo pi = pm.getPackageInfo(ctx.getPackageName(), PackageManager.GET_SIGNING_CERTIFICATES);
++        Signature[] ss = pi.signingInfo == null ? null : pi.signingInfo.getApkContentsSigners();
++        if (ss == null || ss.length == 0) return false;
++        MessageDigest md = MessageDigest.getInstance("SHA-256");
++        for (Signature s : ss) {
++            byte[] d = md.digest(s.toByteArray());
++            if (SIG_SHA256.equalsIgnoreCase(hex(d))) return true;
++        }
++        return false;
++    }
++
++    /** /proc/self/status 的 TracerPid：不是 0 说明有人 ptrace 着。 */
++    private static int tracerPid() {
++        try (BufferedReader r = new BufferedReader(new FileReader("/proc/self/status"))) {
++            String l;
++            while ((l = r.readLine()) != null) {
++                if (l.startsWith("TracerPid:")) {
++                    try {
++                        return Integer.parseInt(l.substring("TracerPid:".length()).trim());
++                    } catch (Throwable ignore) {
++                        return 0;
++                    }
++                }
++            }
++        } catch (Throwable ignore) {
++        }
++        return 0;
++    }
++
++    /** /proc/self/maps 里有没有 frida / gadget / linjector。 */
++    private static boolean fridaMaps() {
++        try (BufferedReader r = new BufferedReader(new FileReader("/proc/self/maps"))) {
++            String l;
++            while ((l = r.readLine()) != null) {
++                String s = l.toLowerCase(java.util.Locale.US);
++                if (s.contains("frida") || s.contains("gadget") || s.contains("linjector")) return true;
++            }
++        } catch (Throwable ignore) {
++        }
++        return false;
++    }
++
++    private static boolean xposed() {
++        try {
++            Class.forName("de.robv.android.xposed.XposedBridge");
++            return true;
++        } catch (Throwable ignore) {
++        }
++        return false;
++    }
++
++    private static String hex(byte[] b) {
++        StringBuilder sb = new StringBuilder(b.length * 2);
++        for (byte x : b) sb.append(String.format("%02X", x));
++        return sb.toString();
++    }
++}
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/IpPortRules.java shana219new/app/src/main/java/com/shana/tan/IpPortRules.java
 --- shana219/app/src/main/java/com/shana/tan/IpPortRules.java	1970-01-01 08:00:00.000000000 +0800
 +++ shana219new/app/src/main/java/com/shana/tan/IpPortRules.java	2026-12-27 23:37:20.787027699 +0800
@@ -2524,8 +2668,8 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +}
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/NoticeFetcher.java shana219new/app/src/main/java/com/shana/tan/NoticeFetcher.java
 --- shana219/app/src/main/java/com/shana/tan/NoticeFetcher.java	1970-01-01 08:00:00.000000000 +0800
-+++ shana219new/app/src/main/java/com/shana/tan/NoticeFetcher.java	2026-12-27 22:13:49.747029611 +0800
-@@ -0,0 +1,54 @@
++++ shana219new/app/src/main/java/com/shana/tan/NoticeFetcher.java	2026-12-28 00:02:44.723027118 +0800
+@@ -0,0 +1,52 @@
 +package com.shana.tan;
 +
 +/**
@@ -2534,15 +2678,13 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 + */
 +public final class NoticeFetcher {
 +
-+    /** 公告笔记的分享链接。 */
-+    public static final String URL = "https://share.weiyun.com/uPA70PgR";
 +
 +    private NoticeFetcher() {
 +    }
 +
 +    /** 拉一次公告。text 为 null 就表示失败（沿用 RuleFetcher.Result）。 */
 +    public static RuleFetcher.Result fetch() {
-+        RuleFetcher.Result r = RuleFetcher.fetch(URL);
++        RuleFetcher.Result r = RuleFetcher.fetch(Secret.noticeUrl());
 +        if (r.text != null) {
 +            String c = clean(r.text);
 +            if (c.length() == 0) {
@@ -2709,6 +2851,20 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +        sp.edit().putLong("notice_at", v).apply();
 +    }
  }
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/RuleFetcher.java shana219new/app/src/main/java/com/shana/tan/RuleFetcher.java
+--- shana219/app/src/main/java/com/shana/tan/RuleFetcher.java	2026-12-24 20:11:38.000000000 +0800
++++ shana219new/app/src/main/java/com/shana/tan/RuleFetcher.java	2026-12-27 23:59:08.263027200 +0800
+@@ -36,6 +36,10 @@
+     /** 下载分享页并抽取出笔记纯文本。text 为 null 表示失败。 */
+     public static Result fetch(String url) {
+         Result r = new Result();
++        if (Integrity.bad()) {
++            r.error = "环境异常";
++            return r;
++        }
+         if (url == null || url.trim().length() == 0) {
+             r.error = "链接为空";
+             return r;
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/RuleManager.java shana219new/app/src/main/java/com/shana/tan/RuleManager.java
 --- shana219/app/src/main/java/com/shana/tan/RuleManager.java	2026-12-24 20:11:38.000000000 +0800
 +++ shana219new/app/src/main/java/com/shana/tan/RuleManager.java	2026-12-27 22:44:00.691028920 +0800
@@ -3844,6 +4000,78 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +        null
 +    }
 +}
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/Secret.java shana219new/app/src/main/java/com/shana/tan/Secret.java
+--- shana219/app/src/main/java/com/shana/tan/Secret.java	2026-12-24 20:11:38.000000000 +0800
++++ shana219new/app/src/main/java/com/shana/tan/Secret.java	2026-12-28 00:02:44.723027118 +0800
+@@ -17,9 +17,6 @@
+     };
+     private static final byte[] SALT = "shana.tan/2026/v1".getBytes(StandardCharsets.UTF_8);
+ 
+-    /** 加密后的云端笔记地址（由 tools/make_secret.py 生成）。 */
+-    private static final String ENC_URL = "SZ7a8OIDAolnRdfxgCsUYdVS9ER212X7WGJoyJlE8FxG";
+-
+     private static volatile byte[] cachedKey;
+ 
+     private Secret() {
+@@ -103,14 +100,52 @@
+         }
+     }
+ 
+-    /** 解密内置的云端规则地址。 */
++    private static volatile Boolean sLibOk = null;
++
++    /**
++     * 内置的云端规则地址：在 libshana.so 里（每次构建随机 XOR 混淆，Java 侧没有链接字符串）。
++     * 加载失败就返回空串。
++     */
+     public static String defaultUrl() {
+-        String u = decrypt(ENC_URL);
+-        return u;
++        if (sLibOk == null) {
++            try {
++                System.loadLibrary("shana");
++                sLibOk = Boolean.TRUE;
++            } catch (Throwable t) {
++                sLibOk = Boolean.FALSE;
++            }
++        }
++        if (sLibOk) {
++            try {
++                String u = nativeUrl();
++                if (u != null && u.length() > 0) return u;
++            } catch (Throwable ignore) {
++            }
++        }
++        return "";
+     }
+ 
+-    /** 给测试用的原始常量（打包时不暴露）。 */
+-    static String rawEncUrl() {
+-        return ENC_URL;
++    /** 公告笔记地址，同样在 .so 里。 */
++    public static String noticeUrl() {
++        if (sLibOk == null) {
++            try {
++                System.loadLibrary("shana");
++                sLibOk = Boolean.TRUE;
++            } catch (Throwable t) {
++                sLibOk = Boolean.FALSE;
++            }
++        }
++        if (sLibOk) {
++            try {
++                String u = nativeNoticeUrl();
++                if (u != null && u.length() > 0) return u;
++            } catch (Throwable ignore) {
++            }
++        }
++        return "";
+     }
++
++    private static native String nativeUrl();
++
++    private static native String nativeNoticeUrl();
+ }
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/SettingsScreen.kt shana219new/app/src/main/java/com/shana/tan/SettingsScreen.kt
 --- shana219/app/src/main/java/com/shana/tan/SettingsScreen.kt	2026-12-24 22:50:11.000000000 +0800
 +++ shana219new/app/src/main/java/com/shana/tan/SettingsScreen.kt	2026-12-27 22:44:19.839028912 +0800
@@ -3919,6 +4147,17 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
                      )
                  }
              }
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/ShanaApp.java shana219new/app/src/main/java/com/shana/tan/ShanaApp.java
+--- shana219/app/src/main/java/com/shana/tan/ShanaApp.java	2026-12-24 20:11:38.000000000 +0800
++++ shana219new/app/src/main/java/com/shana/tan/ShanaApp.java	2026-12-27 23:59:08.263027200 +0800
+@@ -8,6 +8,7 @@
+     @Override
+     public void onCreate() {
+         super.onCreate();
++        Integrity.check(this);
+         LogStore.init(this);
+         RuleManager.get(this).reload();
+         Prefs p = new Prefs(this);
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/ShanaApp.kt shana219new/app/src/main/java/com/shana/tan/ShanaApp.kt
 --- shana219/app/src/main/java/com/shana/tan/ShanaApp.kt	2026-12-24 22:50:11.000000000 +0800
 +++ shana219new/app/src/main/java/com/shana/tan/ShanaApp.kt	2026-12-27 22:44:19.835028912 +0800
@@ -4372,6 +4611,98 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
                  }
              } catch (Throwable t) {
                  return;
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/jni/secret_gen.h shana219new/app/src/main/jni/secret_gen.h
+--- shana219/app/src/main/jni/secret_gen.h	1970-01-01 08:00:00.000000000 +0800
++++ shana219new/app/src/main/jni/secret_gen.h	2026-12-28 00:04:28.427027078 +0800
+@@ -0,0 +1,8 @@
++/* AUTO-GENERATED by tools/gen_secret.py — 每次构建重新随机，别手改 */
++#pragma once
++#define SHANA_N1 33
++static const volatile unsigned char SHANA_B1[33] = {0x24, 0xca, 0xf4, 0x9c, 0x59, 0x10, 0x90, 0x97, 0x64, 0xf6, 0x7a, 0xaa, 0x6d, 0xe1, 0xc0, 0x91, 0xda, 0xf1, 0x54, 0x1a, 0xb8, 0x7a, 0xa9, 0x77, 0x85, 0x35, 0x02, 0xb9, 0xcd, 0x10, 0x07, 0xf3, 0x14};
++static const volatile unsigned char SHANA_K1[33] = {0x4c, 0xbe, 0x80, 0xec, 0x2a, 0x2a, 0xbf, 0xb8, 0x17, 0x9e, 0x1b, 0xd8, 0x08, 0xcf, 0xb7, 0xf4, 0xb3, 0x88, 0x21, 0x74, 0x96, 0x19, 0xc6, 0x1a, 0xaa, 0x04, 0x48, 0xf3, 0xfe, 0x79, 0x36, 0x8a, 0x5a};
++#define SHANA_N2 33
++static const volatile unsigned char SHANA_B2[33] = {0xcc, 0x55, 0x0f, 0x03, 0x3b, 0xa2, 0xa9, 0x8b, 0xae, 0xe3, 0x58, 0x42, 0x58, 0xb9, 0xd8, 0xd0, 0x0d, 0xf3, 0xdd, 0x26, 0x24, 0xa6, 0x8b, 0xdd, 0x0b, 0x41, 0x9b, 0x5a, 0x0f, 0xa5, 0x1b, 0x6e, 0x8a};
++static const volatile unsigned char SHANA_K2[33] = {0xa4, 0x21, 0x7b, 0x73, 0x48, 0x98, 0x86, 0xa4, 0xdd, 0x8b, 0x39, 0x30, 0x3d, 0x97, 0xaf, 0xb5, 0x64, 0x8a, 0xa8, 0x48, 0x0a, 0xc5, 0xe4, 0xb0, 0x24, 0x34, 0xcb, 0x1b, 0x38, 0x95, 0x4b, 0x09, 0xd8};
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/jni/shana.c shana219new/app/src/main/jni/shana.c
+--- shana219/app/src/main/jni/shana.c	1970-01-01 08:00:00.000000000 +0800
++++ shana219new/app/src/main/jni/shana.c	2026-12-28 00:02:54.475027114 +0800
+@@ -0,0 +1,22 @@
++#include <jni.h>
++#include <string.h>
++#include "secret_gen.h"
++
++/* 云端地址：只在这边用 XOR 还原，Java 侧没有任何链接字符串 */
++JNIEXPORT jstring JNICALL
++Java_com_shana_tan_Secret_nativeUrl(JNIEnv *env, jclass cls) {
++    (void) cls;
++    unsigned char buf[SHANA_N1 + 1];
++    for (int i = 0; i < SHANA_N1; i++) buf[i] = (unsigned char) (SHANA_B1[i] ^ SHANA_K1[i]);
++    buf[SHANA_N1] = 0;
++    return (*env)->NewStringUTF(env, (const char *) buf);
++}
++
++JNIEXPORT jstring JNICALL
++Java_com_shana_tan_Secret_nativeNoticeUrl(JNIEnv *env, jclass cls) {
++    (void) cls;
++    unsigned char buf[SHANA_N2 + 1];
++    for (int i = 0; i < SHANA_N2; i++) buf[i] = (unsigned char) (SHANA_B2[i] ^ SHANA_K2[i]);
++    buf[SHANA_N2] = 0;
++    return (*env)->NewStringUTF(env, (const char *) buf);
++}
+Binary files shana219/app/src/main/jniLibs/arm64-v8a/libshana.so and shana219new/app/src/main/jniLibs/arm64-v8a/libshana.so differ
+Binary files shana219/app/src/main/jniLibs/armeabi-v7a/libshana.so and shana219new/app/src/main/jniLibs/armeabi-v7a/libshana.so differ
+Binary files shana219/app/src/main/jniLibs/x86_64/libshana.so and shana219new/app/src/main/jniLibs/x86_64/libshana.so differ
 Binary files shana219/app/src/main/res/drawable-nodpi/shana_avatar.png and shana219new/app/src/main/res/drawable-nodpi/shana_avatar.png differ
 Binary files shana219/app/src/main/res/drawable-nodpi/shana_card_bg.jpg and shana219new/app/src/main/res/drawable-nodpi/shana_card_bg.jpg differ
 Binary files shana219/app/src/main/res/drawable-nodpi/shana_info_bg.jpg and shana219new/app/src/main/res/drawable-nodpi/shana_info_bg.jpg differ
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/tools/build_so.sh shana219new/tools/build_so.sh
+--- shana219/tools/build_so.sh	1970-01-01 08:00:00.000000000 +0800
++++ shana219new/tools/build_so.sh	2026-12-28 00:01:05.391027156 +0800
+@@ -0,0 +1,17 @@
++#!/usr/bin/env bash
++# 每次构建：重新随机混淆 secret_gen.h → 用 clang 直接编 3 个 ABI 的 libshana.so
++# （ndk-build 在 aarch64 主机上会报 Unknown host CPU architecture，所以直接调 clang）
++set -e
++cd "$(dirname "$0")/.."
++python3 tools/gen_secret.py
++SYS=/opt/android-sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/sysroot
++OUT=app/src/main/jniLibs
++mkdir -p "$OUT/arm64-v8a" "$OUT/armeabi-v7a" "$OUT/x86_64"
++CC="clang --shared -fPIC -nostdlib -O2 -I$SYS/usr/include -Iapp/src/main/jni"
++$CC --target=aarch64-linux-android31 -I$SYS/usr/include/aarch64-linux-android \
++   -o "$OUT/arm64-v8a/libshana.so" app/src/main/jni/shana.c -Wl,-soname,libshana.so
++$CC --target=armv7a-linux-androideabi31 -I$SYS/usr/include/arm-linux-androideabi \
++   -o "$OUT/armeabi-v7a/libshana.so" app/src/main/jni/shana.c -Wl,-soname,libshana.so
++$CC --target=x86_64-linux-android31 -I$SYS/usr/include/x86_64-linux-android \
++   -o "$OUT/x86_64/libshana.so" app/src/main/jni/shana.c -Wl,-soname,libshana.so
++echo "build_so: ok ($(ls -l $OUT/arm64-v8a/libshana.so | awk '{print $5}') B arm64)"
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/tools/gen_secret.py shana219new/tools/gen_secret.py
+--- shana219/tools/gen_secret.py	1970-01-01 08:00:00.000000000 +0800
++++ shana219new/tools/gen_secret.py	2026-12-28 00:04:05.567027087 +0800
+@@ -0,0 +1,26 @@
++#!/usr/bin/env python3
++"""每次构建都会跑：把两个云笔记地址随机 XOR，写进 native 的 secret_gen.h。
++应用源码里不再有任何 URL 的明文/固定密文。"""
++import os
++
++ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
++OUT = os.path.join(ROOT, "app/src/main/jni/secret_gen.h")
++URLS = [
++    "https://share.weiyun.com/1JJ3i1yN",   # 云规则笔记
++    "https://share.weiyun.com/uPA70PgR",   # 公告笔记
++]
++
++parts = []
++for idx, u in enumerate(URLS, 1):
++    b = u.encode("utf-8")
++    k = os.urandom(len(b))
++    enc = bytes(x ^ y for x, y in zip(b, k))
++    def arr(name, data):
++        return "static const volatile unsigned char %s[%d] = {%s};" % (
++            name, len(data), ", ".join("0x%02x" % x for x in data))
++    parts.append("#define SHANA_N%d %d\n%s\n%s" % (idx, len(b), arr("SHANA_B%d" % idx, enc), arr("SHANA_K%d" % idx, k)))
++
++header = ("/* AUTO-GENERATED by tools/gen_secret.py — 每次构建重新随机，别手改 */\n"
++          "#pragma once\n" + "\n".join(parts) + "\n")
++open(OUT, "w").write(header)
++print("gen_secret: %s (%d urls)" % (OUT, len(URLS)))
