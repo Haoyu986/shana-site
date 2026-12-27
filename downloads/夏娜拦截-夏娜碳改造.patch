@@ -3450,8 +3450,8 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
  }
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/RulesScreen.kt shana219new/app/src/main/java/com/shana/tan/RulesScreen.kt
 --- shana219/app/src/main/java/com/shana/tan/RulesScreen.kt	1970-01-01 08:00:00.000000000 +0800
-+++ shana219new/app/src/main/java/com/shana/tan/RulesScreen.kt	2026-12-27 23:04:01.175028462 +0800
-@@ -0,0 +1,278 @@
++++ shana219new/app/src/main/java/com/shana/tan/RulesScreen.kt	2026-12-27 23:11:47.527028284 +0800
+@@ -0,0 +1,301 @@
 +package com.shana.tan
 +
 +import androidx.compose.foundation.layout.Arrangement
@@ -3470,8 +3470,11 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +import androidx.compose.ui.Modifier
 +import androidx.compose.ui.input.nestedscroll.nestedScroll
 +import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.text.SpanStyle
++import androidx.compose.ui.text.buildAnnotatedString
 +import androidx.compose.ui.text.font.FontFamily
 +import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.text.withStyle
 +import androidx.compose.ui.unit.Dp
 +import androidx.compose.ui.unit.dp
 +import androidx.compose.ui.unit.sp
@@ -3488,9 +3491,12 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +import top.yukonga.miuix.kmp.utils.overScrollVertical
 +import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 +
++/** 一条示例：code = 写法，desc = 这是干什么的。 */
++private data class Ex(val code: String, val desc: String)
++
 +/**
 + * 规则页：自定义规则，分三格填（ip / port / domain hosts）。
-+ * 开启「启用自定义规则」后，云端规则不再生效，只用这里填的。
++ * 只有「启用自定义规则」打开时，这三格才生效；关着的时候还是用云端的规则。
 + */
 +@Composable
 +fun RulesScreen(bottomInnerPadding: Dp) {
@@ -3514,14 +3520,16 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +        return sb.toString()
 +    }
 +
-+    fun save() {
++    // 只存，不应用
++    fun persist() {
 +        prefs.setCustomIp(ipText)
 +        prefs.setCustomPort(portText)
 +        prefs.setCustomDomain(domText)
 +        prefs.setCustomRules(assemble())
-+        val ok = rm.applyCustom(assemble())
++    }
++
++    fun refreshCur() {
 +        cur = rm.rules().countText()
-+        toast(ctx, if (ok) "已保存并应用 · " + cur else "三个格子都是空的")
 +    }
 +
 +    Scaffold(
@@ -3553,22 +3561,18 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +                Card(modifier = Modifier.fillMaxWidth()) {
 +                    SwitchPreference(
 +                        title = "启用自定义规则",
-+                        summary = "开着：只用下面三格填的规则，云端规则不再生效；关了：用「云端获取」的规则",
++                        summary = "开着：只用下面三格填的规则；关着：用「云端获取」的规则（点「保存并应用」不会切换这个开关）",
 +                        checked = customOn,
 +                        onCheckedChange = { on ->
 +                            customOn = on
 +                            prefs.setCustomRulesEnabled(on)
++                            persist()
++                            rm.reload()
++                            refreshCur()
 +                            if (on) {
-+                                prefs.setCustomIp(ipText)
-+                                prefs.setCustomPort(portText)
-+                                prefs.setCustomDomain(domText)
-+                                prefs.setCustomRules(assemble())
-+                                val ok = rm.applyCustom(assemble())
-+                                cur = rm.rules().countText()
-+                                toast(ctx, if (ok) "已启用自定义规则 · " + cur else "三格都是空的，填了再启用")
++                                toast(ctx, if (cur == "IP 0 · 端口 0 · 域名 0") "三格都是空的，先填了再启用"
++                                else "已启用自定义规则 · " + cur)
 +                            } else {
-+                                rm.reload()
-+                                cur = rm.rules().countText()
 +                                toast(ctx, "已关闭自定义规则，改用云端规则 · " + cur)
 +                            }
 +                        }
@@ -3594,12 +3598,14 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +                        if (ipText.isBlank()) {
 +                            Hint(
 +                                title = "支持格式（一行一个）",
-+                                lines = listOf(
-+                                    "14.22.9.201          ← 单个 IP",
-+                                    "36.155.202.0/24      ← CIDR 网段",
-+                                    "2409:8c0c::38        ← IPv6 也行"
++                                exs = listOf(
++                                    Ex("14.22.9.201", "单个 IP：这个 IP 的 0–65535 所有端口都拦"),
++                                    Ex("36.155.202.0/24", "CIDR 网段：36.155.202.0 ~ 36.155.202.255 整段都拦"),
++                                    Ex("2409:8c0c:310:7300::38", "单个 IPv6 地址"),
++                                    Ex("2409:8c0c:310:7300::/64", "IPv6 网段（/0 ~ /128 的前缀长度都行）"),
++                                    Ex("1.1.1.1 2.2.2.2", "一行多个：空格或逗号分开都行")
 +                                ),
-+                                note = "命中的 IP：TCP 回 RST / UDP 丢包，该 IP 所有端口都拦"
++                                note = "命中就拦：TCP 回 RST、UDP 丢包。这里只管 IP，要按端口拦写在下面的端口格。"
 +                            )
 +                        }
 +                    }
@@ -3624,12 +3630,13 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +                        if (portText.isBlank()) {
 +                            Hint(
 +                                title = "支持格式（一行一个）",
-+                                lines = listOf(
-+                                    "17500                ← 单个端口",
-+                                    "10000-10500          ← 端口区间（含两端）",
-+                                    "80,443               ← 一行多个"
++                                exs = listOf(
++                                    Ex("17500", "单个端口：所有 IP 的 17500 都拦"),
++                                    Ex("10000-10500", "端口区间：含两端（10000 和 10500 都算）"),
++                                    Ex("8060 - 8070", "区间两头带空格也认"),
++                                    Ex("80,443", "一行多个：逗号或空格分开都行")
 +                                ),
-+                                note = "命中的端口：对所有 IP 生效"
++                                note = "命中就对所有 IP 生效：TCP 回 RST、UDP 丢包。"
 +                            )
 +                        }
 +                    }
@@ -3654,13 +3661,15 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +                        if (domText.isBlank()) {
 +                            Hint(
 +                                title = "支持格式（hosts 写法，一行一条）",
-+                                lines = listOf(
-+                                    "::1 127.0.0.1 down.anticheatexpert.com",
-+                                    "2409:8c0c:310:7300::38 183.201.84.112 nj.cschannel.anticheatexpert.com",
-+                                    "127.0.0.1 .example.com   ← 前面加点 = 自己和所有子域",
-+                                    "127.0.0.1 a.com b.com    ← 一行多个域名"
++                                exs = listOf(
++                                    Ex("127.0.0.1 example.com", "只写 IPv4：A 查询回 127.0.0.1，AAAA 查询回空"),
++                                    Ex("::1 127.0.0.1 example.com", "IPv6 + IPv4 都写：A 回 127.0.0.1，AAAA 回 ::1"),
++                                    Ex("183.201.84.112 example.com", "想把它指到某个假 IP：A 就回这个 IP"),
++                                    Ex("127.0.0.1 .example.com", "前面加点 = 自己和所有子域都拦（*.example.com 也一样）"),
++                                    Ex("127.0.0.1 a.com b.com", "一行多个域名：都指到前面那个 IP"),
++                                    Ex("example.com", "只写域名、不写地址 = 一律回 0.0.0.0")
 +                                ),
-+                                note = "顺序：IPv6地址 IPv4地址 域名（没写的那个类型就回空）；DNS 查询命中就直接回你写的地址"
++                                note = "顺序是「IPv6地址 IPv4地址 域名」；DNS 查询命中就直接本地回你写的地址，不会真的去解析。"
 +                            )
 +                        }
 +                    }
@@ -3672,7 +3681,17 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +                    Column(modifier = Modifier.padding(12.dp)) {
 +                        TextButton(
 +                            text = "保存并应用",
-+                            onClick = { save() },
++                            onClick = {
++                                persist()
++                                if (customOn) {
++                                    rm.reload()
++                                    refreshCur()
++                                    toast(ctx, if (cur == "IP 0 · 端口 0 · 域名 0") "三格都是空的"
++                                    else "已保存并生效 · " + cur)
++                                } else {
++                                    toast(ctx, "已保存 · 自定义规则没开启，现在还是用云端规则")
++                                }
++                            },
 +                            modifier = Modifier.fillMaxWidth()
 +                        )
 +                        TextButton(
@@ -3681,10 +3700,11 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +                                ipText = ""
 +                                portText = ""
 +                                domText = ""
-+                                prefs.setCustomIp("")
-+                                prefs.setCustomPort("")
-+                                prefs.setCustomDomain("")
-+                                prefs.setCustomRules("")
++                                persist()
++                                if (customOn) {
++                                    rm.reload()
++                                    refreshCur()
++                                }
 +                            },
 +                            modifier = Modifier.fillMaxWidth()
 +                        )
@@ -3702,9 +3722,9 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +    }
 +}
 +
-+/** 格子空着的时候显示的示例 / 格式说明。 */
++/** 格子空着的时候显示的示例 / 格式说明：每条都有「写法 — 这是干什么的」。 */
 +@Composable
-+private fun Hint(title: String, lines: List<String>, note: String) {
++private fun Hint(title: String, exs: List<Ex>, note: String) {
 +    val cs = MiuixTheme.colorScheme
 +    Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
 +        Text(
@@ -3713,13 +3733,16 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +            fontWeight = FontWeight.SemiBold,
 +            color = cs.onSurfaceVariantSummary
 +        )
-+        lines.forEach { l ->
++        exs.forEach { ex ->
 +            Text(
-+                text = l,
++                text = buildAnnotatedString {
++                    withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) { append(ex.code) }
++                    append("   —   ")
++                    append(ex.desc)
++                },
 +                fontSize = 12.sp,
-+                fontFamily = FontFamily.Monospace,
 +                color = cs.onSurfaceVariantSummary,
-+                modifier = Modifier.padding(top = 2.dp)
++                modifier = Modifier.padding(top = 3.dp)
 +            )
 +        }
 +        Text(
