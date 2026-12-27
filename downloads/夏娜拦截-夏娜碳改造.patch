@@ -2571,7 +2571,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
                      modifier = Modifier.padding(top = 6.dp)
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/Prefs.java shana219new/app/src/main/java/com/shana/tan/Prefs.java
 --- shana219/app/src/main/java/com/shana/tan/Prefs.java	2026-12-24 22:50:04.000000000 +0800
-+++ shana219new/app/src/main/java/com/shana/tan/Prefs.java	2026-12-27 22:44:00.687028920 +0800
++++ shana219new/app/src/main/java/com/shana/tan/Prefs.java	2026-12-27 23:03:53.519028465 +0800
 @@ -109,9 +109,9 @@
      }
  
@@ -2584,7 +2584,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
          return v;
      }
  
-@@ -167,4 +167,55 @@
+@@ -167,4 +167,83 @@
      public void setIslandAsked(boolean v) {
          sp.edit().putBoolean("island_asked", v).apply();
      }
@@ -2629,6 +2629,34 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +
 +    public void setCustomRules(String v) {
 +        sp.edit().putString("custom_rules", v == null ? "" : v).apply();
++    }
++
++    /** 自定义规则三个格子的内容（ip / port / domain）。 */
++    public String getCustomIp() {
++        String v = sp.getString("custom_ip", "");
++        return v == null ? "" : v;
++    }
++
++    public void setCustomIp(String v) {
++        sp.edit().putString("custom_ip", v == null ? "" : v).apply();
++    }
++
++    public String getCustomPort() {
++        String v = sp.getString("custom_port", "");
++        return v == null ? "" : v;
++    }
++
++    public void setCustomPort(String v) {
++        sp.edit().putString("custom_port", v == null ? "" : v).apply();
++    }
++
++    public String getCustomDomain() {
++        String v = sp.getString("custom_domain", "");
++        return v == null ? "" : v;
++    }
++
++    public void setCustomDomain(String v) {
++        sp.edit().putString("custom_domain", v == null ? "" : v).apply();
 +    }
 +
 +    /** 公告上次抓取时间（毫秒）。 */
@@ -3422,19 +3450,16 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
  }
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/RulesScreen.kt shana219new/app/src/main/java/com/shana/tan/RulesScreen.kt
 --- shana219/app/src/main/java/com/shana/tan/RulesScreen.kt	1970-01-01 08:00:00.000000000 +0800
-+++ shana219new/app/src/main/java/com/shana/tan/RulesScreen.kt	2026-12-27 22:44:13.923028915 +0800
-@@ -0,0 +1,157 @@
++++ shana219new/app/src/main/java/com/shana/tan/RulesScreen.kt	2026-12-27 23:04:01.175028462 +0800
+@@ -0,0 +1,278 @@
 +package com.shana.tan
 +
 +import androidx.compose.foundation.layout.Arrangement
 +import androidx.compose.foundation.layout.Column
 +import androidx.compose.foundation.layout.PaddingValues
-+import androidx.compose.foundation.layout.Row
-+import androidx.compose.foundation.layout.Spacer
 +import androidx.compose.foundation.layout.WindowInsets
 +import androidx.compose.foundation.layout.fillMaxSize
 +import androidx.compose.foundation.layout.fillMaxWidth
-+import androidx.compose.foundation.layout.height
 +import androidx.compose.foundation.layout.padding
 +import androidx.compose.foundation.lazy.LazyColumn
 +import androidx.compose.runtime.Composable
@@ -3442,10 +3467,10 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +import androidx.compose.runtime.mutableStateOf
 +import androidx.compose.runtime.remember
 +import androidx.compose.runtime.setValue
-+import androidx.compose.ui.Alignment
 +import androidx.compose.ui.Modifier
 +import androidx.compose.ui.input.nestedscroll.nestedScroll
 +import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.text.font.FontFamily
 +import androidx.compose.ui.text.font.FontWeight
 +import androidx.compose.ui.unit.Dp
 +import androidx.compose.ui.unit.dp
@@ -3464,8 +3489,8 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 +
 +/**
-+ * 规则页：自定义规则。
-+ * 开启「启用自定义规则」后，云端规则不再生效，只用这里写的文本。
++ * 规则页：自定义规则，分三格填（ip / port / domain hosts）。
++ * 开启「启用自定义规则」后，云端规则不再生效，只用这里填的。
 + */
 +@Composable
 +fun RulesScreen(bottomInnerPadding: Dp) {
@@ -3476,11 +3501,28 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +    val scrollBehavior = MiuixScrollBehavior()
 +
 +    var customOn by remember { mutableStateOf(prefs.customRulesEnabled()) }
-+    // 第一次打开：框里先放当前云规则（或上次的自定义），方便直接改
-+    var text by remember {
-+        mutableStateOf(prefs.getCustomRules().ifEmpty { prefs.getRuleRaw() })
-+    }
++    var ipText by remember { mutableStateOf(prefs.getCustomIp()) }
++    var portText by remember { mutableStateOf(prefs.getCustomPort()) }
++    var domText by remember { mutableStateOf(prefs.getCustomDomain()) }
 +    var cur by remember { mutableStateOf(rm.rules().countText()) }
++
++    fun assemble(): String {
++        val sb = StringBuilder("name:自定义规则\n")
++        if (ipText.trim().isNotEmpty()) sb.append("ip:\n").append(ipText.trim()).append('\n')
++        if (portText.trim().isNotEmpty()) sb.append("port:\n").append(portText.trim()).append('\n')
++        if (domText.trim().isNotEmpty()) sb.append("domain:\n").append(domText.trim()).append('\n')
++        return sb.toString()
++    }
++
++    fun save() {
++        prefs.setCustomIp(ipText)
++        prefs.setCustomPort(portText)
++        prefs.setCustomDomain(domText)
++        prefs.setCustomRules(assemble())
++        val ok = rm.applyCustom(assemble())
++        cur = rm.rules().countText()
++        toast(ctx, if (ok) "已保存并应用 · " + cur else "三个格子都是空的")
++    }
 +
 +    Scaffold(
 +        topBar = {
@@ -3504,22 +3546,26 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +                top = innerPadding.calculateTopPadding() + 12.dp,
 +                bottom = bottomInnerPadding + 12.dp
 +            ),
-+            verticalArrangement = Arrangement.spacedBy(12.dp),
++            verticalArrangement = Arrangement.spacedBy(10.dp),
 +            overscrollEffect = null
 +        ) {
 +            item {
 +                Card(modifier = Modifier.fillMaxWidth()) {
 +                    SwitchPreference(
 +                        title = "启用自定义规则",
-+                        summary = "开着：只用下面的自定义规则，云端规则不再生效；关了：用「云端获取」的规则",
++                        summary = "开着：只用下面三格填的规则，云端规则不再生效；关了：用「云端获取」的规则",
 +                        checked = customOn,
 +                        onCheckedChange = { on ->
 +                            customOn = on
 +                            prefs.setCustomRulesEnabled(on)
 +                            if (on) {
-+                                val ok = rm.applyCustom(text)
++                                prefs.setCustomIp(ipText)
++                                prefs.setCustomPort(portText)
++                                prefs.setCustomDomain(domText)
++                                prefs.setCustomRules(assemble())
++                                val ok = rm.applyCustom(assemble())
 +                                cur = rm.rules().countText()
-+                                toast(ctx, if (ok) "已启用自定义规则 · " + cur else "自定义规则是空的，先在下面写")
++                                toast(ctx, if (ok) "已启用自定义规则 · " + cur else "三格都是空的，填了再启用")
 +                            } else {
 +                                rm.reload()
 +                                cur = rm.rules().countText()
@@ -3530,55 +3576,158 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +                }
 +            }
 +
-+            item { SmallTitle(text = "自定义规则") }
++            // ---------------- IP ----------------
++            item { SmallTitle(text = "IP") }
++            item {
++                Card(modifier = Modifier.fillMaxWidth()) {
++                    Column(modifier = Modifier.padding(12.dp)) {
++                        TextField(
++                            value = ipText,
++                            onValueChange = { ipText = it },
++                            label = "ip",
++                            useLabelAsPlaceholder = true,
++                            singleLine = false,
++                            minLines = 3,
++                            maxLines = 10,
++                            modifier = Modifier.fillMaxWidth()
++                        )
++                        if (ipText.isBlank()) {
++                            Hint(
++                                title = "支持格式（一行一个）",
++                                lines = listOf(
++                                    "14.22.9.201          ← 单个 IP",
++                                    "36.155.202.0/24      ← CIDR 网段",
++                                    "2409:8c0c::38        ← IPv6 也行"
++                                ),
++                                note = "命中的 IP：TCP 回 RST / UDP 丢包，该 IP 所有端口都拦"
++                            )
++                        }
++                    }
++                }
++            }
++
++            // ---------------- 端口 ----------------
++            item { SmallTitle(text = "端口") }
++            item {
++                Card(modifier = Modifier.fillMaxWidth()) {
++                    Column(modifier = Modifier.padding(12.dp)) {
++                        TextField(
++                            value = portText,
++                            onValueChange = { portText = it },
++                            label = "port",
++                            useLabelAsPlaceholder = true,
++                            singleLine = false,
++                            minLines = 2,
++                            maxLines = 10,
++                            modifier = Modifier.fillMaxWidth()
++                        )
++                        if (portText.isBlank()) {
++                            Hint(
++                                title = "支持格式（一行一个）",
++                                lines = listOf(
++                                    "17500                ← 单个端口",
++                                    "10000-10500          ← 端口区间（含两端）",
++                                    "80,443               ← 一行多个"
++                                ),
++                                note = "命中的端口：对所有 IP 生效"
++                            )
++                        }
++                    }
++                }
++            }
++
++            // ---------------- 域名 hosts ----------------
++            item { SmallTitle(text = "域名 hosts") }
++            item {
++                Card(modifier = Modifier.fillMaxWidth()) {
++                    Column(modifier = Modifier.padding(12.dp)) {
++                        TextField(
++                            value = domText,
++                            onValueChange = { domText = it },
++                            label = "domain hosts",
++                            useLabelAsPlaceholder = true,
++                            singleLine = false,
++                            minLines = 3,
++                            maxLines = 12,
++                            modifier = Modifier.fillMaxWidth()
++                        )
++                        if (domText.isBlank()) {
++                            Hint(
++                                title = "支持格式（hosts 写法，一行一条）",
++                                lines = listOf(
++                                    "::1 127.0.0.1 down.anticheatexpert.com",
++                                    "2409:8c0c:310:7300::38 183.201.84.112 nj.cschannel.anticheatexpert.com",
++                                    "127.0.0.1 .example.com   ← 前面加点 = 自己和所有子域",
++                                    "127.0.0.1 a.com b.com    ← 一行多个域名"
++                                ),
++                                note = "顺序：IPv6地址 IPv4地址 域名（没写的那个类型就回空）；DNS 查询命中就直接回你写的地址"
++                            )
++                        }
++                    }
++                }
++            }
 +
 +            item {
 +                Card(modifier = Modifier.fillMaxWidth()) {
 +                    Column(modifier = Modifier.padding(12.dp)) {
-+                        Text(
-+                            text = "跟云规则一样的写法：name: / ip: / port: / domain:  一行一条。写完点「保存并应用」。",
-+                            fontSize = 12.sp,
-+                            color = cs.onSurfaceVariantSummary
-+                        )
-+                        Spacer(Modifier.height(8.dp))
-+                        TextField(
-+                            value = text,
-+                            onValueChange = { text = it },
-+                            label = "自定义规则",
-+                            singleLine = false,
-+                            minLines = 8,
-+                            maxLines = 18,
++                        TextButton(
++                            text = "保存并应用",
++                            onClick = { save() },
 +                            modifier = Modifier.fillMaxWidth()
 +                        )
-+                        Spacer(Modifier.height(4.dp))
-+                        Row(verticalAlignment = Alignment.CenterVertically) {
-+                            TextButton(
-+                                text = "保存并应用",
-+                                onClick = {
-+                                    prefs.setCustomRules(text)
-+                                    val ok = rm.applyCustom(text)
-+                                    cur = rm.rules().countText()
-+                                    toast(ctx, if (ok) "已保存并应用 · " + cur else "没解析出规则，检查写法")
-+                                }
-+                            )
-+                            TextButton(
-+                                text = "清空",
-+                                onClick = {
-+                                    text = ""
-+                                    prefs.setCustomRules("")
-+                                }
-+                            )
-+                        }
++                        TextButton(
++                            text = "清空三格",
++                            onClick = {
++                                ipText = ""
++                                portText = ""
++                                domText = ""
++                                prefs.setCustomIp("")
++                                prefs.setCustomPort("")
++                                prefs.setCustomDomain("")
++                                prefs.setCustomRules("")
++                            },
++                            modifier = Modifier.fillMaxWidth()
++                        )
 +                        Text(
 +                            text = "当前生效：" + cur + (if (customOn) "（自定义）" else "（云端）"),
 +                            fontSize = 12.sp,
 +                            fontWeight = FontWeight.Medium,
-+                            color = cs.onSurfaceVariantSummary
++                            color = cs.onSurfaceVariantSummary,
++                            modifier = Modifier.padding(top = 4.dp)
 +                        )
 +                    }
 +                }
 +            }
 +        }
++    }
++}
++
++/** 格子空着的时候显示的示例 / 格式说明。 */
++@Composable
++private fun Hint(title: String, lines: List<String>, note: String) {
++    val cs = MiuixTheme.colorScheme
++    Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
++        Text(
++            text = title,
++            fontSize = 12.sp,
++            fontWeight = FontWeight.SemiBold,
++            color = cs.onSurfaceVariantSummary
++        )
++        lines.forEach { l ->
++            Text(
++                text = l,
++                fontSize = 12.sp,
++                fontFamily = FontFamily.Monospace,
++                color = cs.onSurfaceVariantSummary,
++                modifier = Modifier.padding(top = 2.dp)
++            )
++        }
++        Text(
++            text = note,
++            fontSize = 11.sp,
++            color = cs.onSurfaceVariantSummary,
++            modifier = Modifier.padding(top = 6.dp)
++        )
 +    }
 +}
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/SettingsScreen.kt shana219new/app/src/main/java/com/shana/tan/SettingsScreen.kt
