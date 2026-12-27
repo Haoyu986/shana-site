@@ -1,0 +1,3587 @@
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/.gitignore shana219new/.gitignore
+--- shana219/.gitignore	1970-01-01 08:00:00.000000000 +0800
++++ shana219new/.gitignore	2026-12-24 23:31:58.606991757 +0800
+@@ -0,0 +1,3 @@
++build/
++app/build/
++.gradle/
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/AndroidManifest.xml shana219new/app/src/main/AndroidManifest.xml
+--- shana219/app/src/main/AndroidManifest.xml	2026-12-24 20:11:38.000000000 +0800
++++ shana219new/app/src/main/AndroidManifest.xml	2026-12-25 01:53:43.924999440 +0800
+@@ -41,6 +41,15 @@
+             android:windowSoftInputMode="adjustResize" />
+ 
+         <service
++            android:name=".FloatingService"
++            android:exported="false"
++            android:foregroundServiceType="specialUse">
++            <meta-data
++                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
++                android:value="夏娜碳悬浮窗前台保活" />
++        </service>
++
++        <service
+             android:name=".ShanaVpnService"
+             android:exported="false"
+             android:permission="android.permission.BIND_VPN_SERVICE"
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/DnsUtil.java shana219new/app/src/main/java/com/shana/tan/DnsUtil.java
+--- shana219/app/src/main/java/com/shana/tan/DnsUtil.java	2026-12-24 21:46:36.000000000 +0800
++++ shana219new/app/src/main/java/com/shana/tan/DnsUtil.java	2026-12-26 12:11:34.155981656 +0800
+@@ -96,6 +96,100 @@
+         }
+     }
+ 
++    /** 取第一条问题的 qtype（1=A, 28=AAAA …）；解析失败返回 -1。 */
++    public static int qtype(byte[] p, int off, int len) {
++        try {
++            if (len < 12) return -1;
++            int qd = u16(p, off + 4);
++            if (qd < 1) return -1;
++            int i = off + 12;
++            int end = off + len;
++            int guard = 0;
++            while (i < end && guard++ < 128) {
++                int l = p[i] & 0xFF;
++                if (l == 0) { i++; break; }
++                if ((l & 0xC0) == 0xC0) { i += 2; break; }
++                if (i + 1 + l > end) return -1;
++                i += l + 1;
++            }
++            if (i + 4 > end) return -1;
++            return u16(p, i);
++        } catch (Throwable t) {
++            return -1;
++        }
++    }
++
++    /**
++     * 把一条 A / AAAA 应答塞进原查询里：QR=1、AA=1、RA=1、RCODE=0，ANCOUNT=1，
++     * 答案记录名字用指针指回问题段（0xC00C），TTL 60 秒。
++     */
++    public static byte[] buildAnswer(byte[] p, int off, int len, byte[] ipBytes) {
++        try {
++            if (ipBytes == null || (ipBytes.length != 4 && ipBytes.length != 16)) return null;
++            if (len < 12) return null;
++            int flags = u16(p, off + 2);
++            if ((flags & 0x8000) != 0) return null;
++            int qd = u16(p, off + 4);
++            if (qd < 1 || qd > 16) return null;
++
++            int i = off + 12;
++            int end = off + len;
++            for (int q = 0; q < qd; q++) {
++                int guard = 0;
++                while (i < end && guard++ < 128) {
++                    int l = p[i] & 0xFF;
++                    if (l == 0) { i++; break; }
++                    if ((l & 0xC0) == 0xC0) { i += 2; break; }
++                    if (i + 1 + l > end) return null;
++                    i += l + 1;
++                }
++                if (i + 4 > end) return null;
++                i += 4;
++            }
++            int qLen = i - (off + 12);
++            if (qLen <= 0) return null;
++
++            byte[] out = new byte[12 + qLen + 12 + ipBytes.length];
++            out[0] = p[off];
++            out[1] = p[off + 1];
++            int outFlags = 0x8000 | 0x0400 | 0x0080 | (flags & 0x0100);   // QR|AA|RA|NOERROR|RD
++            out[2] = (byte) (outFlags >> 8);
++            out[3] = (byte) outFlags;
++            out[4] = (byte) (qd >> 8);
++            out[5] = (byte) qd;
++            out[6] = 0;
++            out[7] = 1;                                                  // ANCOUNT = 1
++            System.arraycopy(p, off + 12, out, 12, qLen);
++
++            int o = 12 + qLen;
++            out[o++] = (byte) 0xC0;
++            out[o++] = 0x0C;                                              // name -> offset 12
++            int type = ipBytes.length == 16 ? 28 : 1;
++            out[o++] = (byte) (type >> 8);
++            out[o++] = (byte) type;
++            out[o++] = 0;
++            out[o++] = 1;                                                 // CLASS IN
++            out[o++] = 0;
++            out[o++] = 0;
++            out[o++] = 0;
++            out[o++] = 60;                                                // TTL 60
++            out[o++] = (byte) (ipBytes.length >> 8);
++            out[o++] = (byte) ipBytes.length;
++            System.arraycopy(ipBytes, 0, out, o, ipBytes.length);
++            return out;
++        } catch (Throwable t) {
++            return null;
++        }
++    }
++
++    /** 空应答（NOERROR，0 条答案）：域名命中规则但对这个 qtype 没有对应地址时用。 */
++    public static byte[] buildNoData(byte[] p, int off, int len) {
++        byte[] nx = buildNxDomain(p, off, len);
++        if (nx == null) return null;
++        nx[3] = (byte) (nx[3] & 0xF0);        // RCODE 3 → 0
++        return nx;
++    }
++
+     /** 解析 DNS 应答里的 A / AAAA 记录，记下 IP → 域名的对应关系。 */
+     public static void cacheAnswers(byte[] p, int off, int len) {
+         try {
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/FloatingIsland.java shana219new/app/src/main/java/com/shana/tan/FloatingIsland.java
+--- shana219/app/src/main/java/com/shana/tan/FloatingIsland.java	2026-12-24 22:39:26.000000000 +0800
++++ shana219new/app/src/main/java/com/shana/tan/FloatingIsland.java	2026-12-25 22:43:14.939997846 +0800
+@@ -1,12 +1,13 @@
+ package com.shana.tan;
+ 
+-import android.animation.Animator;
+-import android.animation.AnimatorListenerAdapter;
+ import android.animation.ValueAnimator;
+ import android.content.Context;
+ import android.graphics.Color;
++import android.graphics.ImageDecoder;
+ import android.graphics.PixelFormat;
+ import android.graphics.Typeface;
++import android.graphics.drawable.AnimatedImageDrawable;
++import android.graphics.drawable.Drawable;
+ import android.graphics.drawable.GradientDrawable;
+ import android.os.Build;
+ import android.os.Handler;
+@@ -15,55 +16,74 @@
+ import android.view.Gravity;
+ import android.view.MotionEvent;
+ import android.view.View;
+-import android.view.ViewGroup;
++import android.view.ViewConfiguration;
+ import android.view.WindowManager;
+-import android.view.animation.DecelerateInterpolator;
++import android.view.animation.AccelerateDecelerateInterpolator;
+ import android.view.animation.OvershootInterpolator;
+ import android.widget.FrameLayout;
++import android.widget.ImageView;
+ import android.widget.LinearLayout;
+ import android.widget.TextView;
+ 
+ /**
+- * 灵动岛悬浮窗（精致版）：
+- *  - 进入应用后常驻，直到进程结束；
+- *  - 点击：轻微弹动；展开时点击收起；
+- *  - 下拉时胶囊被“拉长”（顶部不动、向下拉伸），松手回弹，然后展开拦截开关面板；
+- *  - 面板里点按钮开/关拦截，点“收起”或点胶囊收起。
++ * 夏娜碳悬浮窗。
++ *
++ *  - 本体是夏娜碳的 GIF，状态跟拦截频率走：睡觉 → 待机 → 警觉 → 爆燃（见 ShanaMood）；
++ *  - 可以拖着走；松手时如果贴近屏幕左右边缘，就贴边只探出半个身子，过一会儿还会探头张望；
++ *  - 长按弹出围着她转的三个泡沫球：拦截开关 / 拦截数量 / 放行数量；点空白处收起。
+  */
+ public class FloatingIsland {
+ 
+-    private static final int C_PILL_TOP = 0xF51B201E;
+-    private static final int C_PILL_BOTTOM = 0xF20C100E;
+-    private static final int C_PANEL_TOP = 0xF51D2220;
+-    private static final int C_PANEL_BOTTOM = 0xF2141816;
+-    private static final int C_STROKE = 0x2EFFFFFF;
++    private static final float GIF_W_DP = 72f;
++    private static final float GIF_H_DP = 92f;
++    private static final float BUBBLE_DP = 76f;
++    private static final float PEEK_RATIO = 0.52f;      // 贴边时露在屏幕里的比例
++    private static final long LONG_PRESS_MS = 420L;
++
+     private static final int C_TEXT = 0xFFF3F7F5;
+     private static final int C_TEXT_DIM = 0xB3FFFFFF;
+     private static final int C_GREEN = 0xFF2AC488;
+-    private static final int C_GREEN_DIM = 0xFF17A96F;
+-    private static final int C_GREY = 0xFF8E9793;
+     private static final int C_RED = 0xFFF26B60;
+-    private static final int C_RED_DIM = 0xFFD2382E;
++    private static final int C_AMBER = 0xFFFFB74D;
++    private static final int C_BLUE = 0xFF59B0FF;
+ 
+     private final Context ctx;
+     private final WindowManager wm;
+     private final Handler h = new Handler(Looper.getMainLooper());
++    private final Prefs prefs;
++
++    private FrameLayout root;
++    private ImageView gif;
+ 
+-    private LinearLayout root;
+-    private LinearLayout pill;
+-    private LinearLayout panel;
+-    private GradientDrawable pillBg;
+-    private TextView tv;
+-    private TextView tvPanelStatus;
+-    private TextView tvPanelToggle;
+-    private View dot;
+-    private View dotHalo;
+-    private View pillDivider;
++    private WindowManager.LayoutParams lp;
++    private int wPx, hPx;
+ 
+     private boolean shown = false;
+-    private boolean expanded = false;
+-    private boolean lastOn = false;
+-    private int baseH;
++    private int curLevel = -1;
++    private Drawable curDrawable;
++    private final Drawable[] gifCache = new Drawable[4];
++
++    // 触摸 / 拖动
++    private boolean dragging = false;
++    private boolean longFired = false;
++    private float downRawX, downRawY;
++    private int startX, startY;
++    private final int slop;
++
++    // 贴边探头
++    private boolean peeking = false;
++    private int peekSide = 0;      // -1 左, +1 右
++    private int peekBaseX = 0;
++    private long lastPeekAt = 0L;
++    private ValueAnimator xAnim;
++
++    // 三个泡沫球
++    private boolean bubblesOpen = false;
++    private FrameLayout bubbleLayer;
++    private WindowManager.LayoutParams bubbleLp;
++    private LinearLayout bToggle, bBlock, bAllow;
++    private TextView tvToggleVal, tvBlockVal, tvAllowVal;
++    private String lastToggleVal, lastBlockVal, lastAllowVal;
+ 
+     private final Runnable tick = new Runnable() {
+         @Override
+@@ -74,9 +94,20 @@
+         }
+     };
+ 
++    private final Runnable longPress = new Runnable() {
++        @Override
++        public void run() {
++            if (!shown || dragging || bubblesOpen) return;
++            longFired = true;
++            openBubbles();
++        }
++    };
++
+     public FloatingIsland(Context c) {
+         this.ctx = c.getApplicationContext();
+         this.wm = (WindowManager) this.ctx.getSystemService(Context.WINDOW_SERVICE);
++        this.prefs = new Prefs(this.ctx);
++        this.slop = ViewConfiguration.get(this.ctx).getScaledTouchSlop();
+     }
+ 
+     public static boolean canShow(Context c) {
+@@ -91,21 +122,27 @@
+         return shown;
+     }
+ 
++    // ------------------------------------------------------------ 显示 / 隐藏
++
+     public void show() {
+         if (shown || wm == null || !canShow(ctx)) return;
+         try {
++            wPx = dp(GIF_W_DP);
++            hPx = dp(GIF_H_DP);
+             build();
+-            wm.addView(root, buildParams());
++            lp = buildParams();
++            wm.addView(root, lp);
+             shown = true;
+-            root.setScaleX(0.55f);
+-            root.setScaleY(0.55f);
++            root.setScaleX(0.5f);
++            root.setScaleY(0.5f);
+             root.setAlpha(0f);
+             root.animate().scaleX(1f).scaleY(1f).alpha(1f)
+-                    .setDuration(420L)
++                    .setDuration(380L)
+                     .setInterpolator(new OvershootInterpolator(2.4f))
+                     .start();
++            applyLevel(ShanaMood.level());
+             h.removeCallbacks(tick);
+-            h.postDelayed(tick, 500L);
++            h.postDelayed(tick, 800L);
+         } catch (Throwable t) {
+             shown = false;
+         }
+@@ -113,6 +150,9 @@
+ 
+     public void hide() {
+         h.removeCallbacks(tick);
++        h.removeCallbacks(longPress);
++        cancelXAnim();
++        closeBubbles();
+         if (!shown) return;
+         shown = false;
+         try {
+@@ -120,18 +160,13 @@
+         } catch (Throwable ignore) {
+         }
+         root = null;
+-        pill = null;
+-        panel = null;
+-        pillBg = null;
+-        tv = null;
+-        dot = null;
+-        dotHalo = null;
+-        pillDivider = null;
+-        tvPanelStatus = null;
+-        tvPanelToggle = null;
+-        lastPillText = null;
+-        lastPanelText = null;
+-        lastToggleText = null;
++        gif = null;
++        lp = null;
++        curDrawable = null;
++        curLevel = -1;
++        peeking = false;
++        peekSide = 0;
++        dragging = false;
+     }
+ 
+     /** 重建一次（权限刚授予等场景）。 */
+@@ -147,368 +182,600 @@
+         return (int) (v * ctx.getResources().getDisplayMetrics().density + 0.5f);
+     }
+ 
++    private int screenW() {
++        return ctx.getResources().getDisplayMetrics().widthPixels;
++    }
++
++    private int screenH() {
++        return ctx.getResources().getDisplayMetrics().heightPixels;
++    }
++
++    private int statusBarHeight() {
++        int id = ctx.getResources().getIdentifier("status_bar_height", "dimen", "android");
++        return id > 0 ? ctx.getResources().getDimensionPixelSize(id) : dp(24);
++    }
++
+     private static Typeface medium() {
+         return Typeface.create("sans-serif-medium", Typeface.NORMAL);
+     }
+ 
+-    /** 渐变圆角底：垂直或左右。 */
+-    private GradientDrawable grad(int[] colors, GradientDrawable.Orientation o, float radiusDp, int stroke) {
+-        GradientDrawable g = new GradientDrawable(o, colors);
+-        g.setShape(GradientDrawable.RECTANGLE);
+-        g.setCornerRadius(dp(radiusDp));
+-        if (stroke != 0) g.setStroke(dp(1), stroke);
++    private static GradientDrawable oval(int fill, int strokeColor, int strokeW) {
++        GradientDrawable g = new GradientDrawable();
++        g.setShape(GradientDrawable.OVAL);
++        g.setColor(fill);
++        if (strokeW > 0) g.setStroke(strokeW, strokeColor);
+         return g;
+     }
+ 
+     private void build() {
+-        baseH = dp(32);
+-
+-        root = new LinearLayout(ctx);
+-        root.setOrientation(LinearLayout.VERTICAL);
+-        root.setGravity(Gravity.CENTER_HORIZONTAL);
+-        // 透明边距：胶囊放大/拉长时有地方伸展，不会被窗口边界裁掉
+-        root.setPadding(dp(12), dp(8), dp(12), dp(8));
+-
+-        // ---- 胶囊 ----
+-        pill = new LinearLayout(ctx);
+-        pill.setOrientation(LinearLayout.HORIZONTAL);
+-        pill.setGravity(Gravity.CENTER_VERTICAL);
+-        pillBg = grad(new int[]{C_PILL_TOP, C_PILL_BOTTOM},
+-                GradientDrawable.Orientation.TOP_BOTTOM, 16, C_STROKE);
+-        pill.setBackground(pillBg);
+-        pill.setPadding(dp(12), 0, dp(14), 0);
+-        pill.setElevation(dp(10));
+-
+-        // 状态点：外圈淡光 + 内芯
+-        FrameLayout dotBox = new FrameLayout(ctx);
+-        dotHalo = new View(ctx);
+-        GradientDrawable hb = new GradientDrawable();
+-        hb.setShape(GradientDrawable.OVAL);
+-        hb.setColor(0x332AC488);
+-        dotHalo.setBackground(hb);
+-        FrameLayout.LayoutParams hl = new FrameLayout.LayoutParams(dp(14), dp(14));
+-        hl.gravity = Gravity.CENTER;
+-        dotBox.addView(dotHalo, hl);
+-
+-        dot = new View(ctx);
+-        GradientDrawable db = new GradientDrawable();
+-        db.setShape(GradientDrawable.OVAL);
+-        db.setColor(C_GREEN);
+-        dot.setBackground(db);
+-        FrameLayout.LayoutParams dl = new FrameLayout.LayoutParams(dp(8), dp(8));
+-        dl.gravity = Gravity.CENTER;
+-        dotBox.addView(dot, dl);
+-        pill.addView(dotBox, new LinearLayout.LayoutParams(dp(14), dp(14)));
+-
+-        tv = new TextView(ctx);
+-        tv.setText("夏娜拦截 · 未拦截");
+-        tv.setTextColor(C_TEXT);
+-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+-        tv.setTypeface(medium());
+-        tv.setLetterSpacing(0.02f);
+-        tv.setIncludeFontPadding(false);
+-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+-        tlp.leftMargin = dp(6);
+-        pill.addView(tv, tlp);
+-
+-        // 下拉：胶囊被拉长（顶部不动），松手后展开开关；点击：弹一下 / 已展开时收起
+-        pill.setOnTouchListener(new View.OnTouchListener() {
+-            float downY;
+-            int curH;
+-            boolean dragging;
++        // 无底板：窗口里只有夏娜炭本人，背景全透明
++        root = new FrameLayout(ctx);
++        root.setBackgroundColor(Color.TRANSPARENT);
++
++        gif = new ImageView(ctx);
++        gif.setScaleType(ImageView.ScaleType.FIT_CENTER);
++        gif.setBackgroundColor(Color.TRANSPARENT);
++        root.addView(gif, new FrameLayout.LayoutParams(wPx, hPx));
+ 
++        root.setOnTouchListener(new View.OnTouchListener() {
+             @Override
+             public boolean onTouch(View v, MotionEvent e) {
+                 switch (e.getActionMasked()) {
+                     case MotionEvent.ACTION_DOWN:
+-                        downY = e.getRawY();
+-                        curH = baseH;
++                        downRawX = e.getRawX();
++                        downRawY = e.getRawY();
++                        startX = lp == null ? 0 : lp.x;
++                        startY = lp == null ? 0 : lp.y;
+                         dragging = false;
++                        longFired = false;
++                        cancelXAnim();
++                        h.removeCallbacks(longPress);
++                        h.postDelayed(longPress, LONG_PRESS_MS);
+                         return true;
++
+                     case MotionEvent.ACTION_MOVE: {
+-                        if (expanded) return true;
+-                        float dy = e.getRawY() - downY;
+-                        if (!dragging && dy > dp(2)) dragging = true;
+-                        if (dragging) {
+-                            if (dy < 0) dy = 0;
+-                            int nh = (int) (baseH + Math.min(dy, dp(20)));
+-                            if (nh != curH) {
+-                                curH = nh;
+-                                setPillHeight(nh);
++                        float dx = e.getRawX() - downRawX;
++                        float dy = e.getRawY() - downRawY;
++                        if (!dragging && (Math.abs(dx) > slop || Math.abs(dy) > slop)) {
++                            dragging = true;
++                            h.removeCallbacks(longPress);
++                            cancelXAnim();
++                            if (bubblesOpen) closeBubbles();
++                            if (peeking) {
++                                peeking = false;
++                                peekSide = 0;
++                                flip(false);
+                             }
+                         }
++                        if (dragging) moveTo(startX + (int) dx, startY + (int) dy);
+                         return true;
+                     }
++
+                     case MotionEvent.ACTION_UP:
+                     case MotionEvent.ACTION_CANCEL: {
++                        h.removeCallbacks(longPress);
+                         boolean isUp = e.getActionMasked() == MotionEvent.ACTION_UP;
+-                        if (dragging) {
+-                            dragging = false;
+-                            springBack(curH, isUp && !expanded);
+-                        } else if (isUp) {
+-                            if (expanded) collapse();
+-                            else tapPulse();
++                        boolean wasDragging = dragging;
++                        dragging = false;
++                        if (wasDragging) {
++                            snapOrStay();
++                        } else if (isUp && !longFired) {
++                            onTap();
+                         }
+                         return true;
+                     }
++
+                     default:
+                         return true;
+                 }
+             }
+         });
+-
+-        // ---- 展开面板 ----
+-        panel = new LinearLayout(ctx);
+-        panel.setOrientation(LinearLayout.VERTICAL);
+-        panel.setBackground(grad(new int[]{C_PANEL_TOP, C_PANEL_BOTTOM},
+-                GradientDrawable.Orientation.TOP_BOTTOM, 22, C_STROKE));
+-        panel.setPadding(dp(14), dp(13), dp(14), dp(12));
+-        panel.setElevation(dp(12));
+-        panel.setVisibility(View.GONE);
+-
+-        LinearLayout head = new LinearLayout(ctx);
+-        head.setOrientation(LinearLayout.HORIZONTAL);
+-        head.setGravity(Gravity.CENTER_VERTICAL);
+-
+-        TextView title = new TextView(ctx);
+-        title.setText("夏娜拦截");
+-        title.setTextColor(C_TEXT);
+-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+-        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+-        title.setIncludeFontPadding(false);
+-        head.addView(title, new LinearLayout.LayoutParams(0,
+-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+-
+-        tvPanelStatus = new TextView(ctx);
+-        tvPanelStatus.setTextColor(C_TEXT_DIM);
+-        tvPanelStatus.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+-        tvPanelStatus.setIncludeFontPadding(false);
+-        head.addView(tvPanelStatus);
+-        panel.addView(head);
+-
+-        pillDivider = new View(ctx);
+-        GradientDrawable dv = new GradientDrawable();
+-        dv.setColor(0x1FFFFFFF);
+-        pillDivider.setBackground(dv);
+-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+-                LinearLayout.LayoutParams.MATCH_PARENT, dp(1));
+-        dlp.topMargin = dp(10);
+-        dlp.bottomMargin = dp(11);
+-        panel.addView(pillDivider, dlp);
+-
+-        tvPanelToggle = new TextView(ctx);
+-        tvPanelToggle.setGravity(Gravity.CENTER);
+-        tvPanelToggle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+-        tvPanelToggle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+-        tvPanelToggle.setTextColor(Color.WHITE);
+-        tvPanelToggle.setIncludeFontPadding(false);
+-        tvPanelToggle.setBackground(grad(new int[]{C_GREEN, C_GREEN_DIM},
+-                GradientDrawable.Orientation.TOP_BOTTOM, 21, 0));
+-        panel.addView(tvPanelToggle, new LinearLayout.LayoutParams(
+-                LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
+-        tvPanelToggle.setOnClickListener(new View.OnClickListener() {
+-            @Override
+-            public void onClick(View v) {
+-                IslandToggle.toggle(ctx);
+-                v.animate().cancel();
+-                v.animate().scaleX(0.95f).scaleY(0.95f).setDuration(90L)
+-                        .withEndAction(new Runnable() {
+-                            @Override
+-                            public void run() {
+-                                if (tvPanelToggle != null) {
+-                                    tvPanelToggle.animate().scaleX(1f).scaleY(1f).setDuration(320L)
+-                                            .setInterpolator(new OvershootInterpolator(3f)).start();
+-                                }
+-                            }
+-                        }).start();
+-                h.postDelayed(new Runnable() {
+-                    @Override
+-                    public void run() {
+-                        update();
+-                    }
+-                }, 700L);
+-            }
+-        });
+-
+-        TextView tvCollapse = new TextView(ctx);
+-        tvCollapse.setText("收起");
+-        tvCollapse.setTextColor(0x73FFFFFF);
+-        tvCollapse.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+-        tvCollapse.setGravity(Gravity.CENTER);
+-        tvCollapse.setIncludeFontPadding(false);
+-        LinearLayout.LayoutParams t3 = new LinearLayout.LayoutParams(
+-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+-        t3.topMargin = dp(10);
+-        panel.addView(tvCollapse, t3);
+-
+-        root.addView(pill, new LinearLayout.LayoutParams(
+-                LinearLayout.LayoutParams.WRAP_CONTENT, baseH));
+-        root.addView(panel, new LinearLayout.LayoutParams(dp(236),
+-                LinearLayout.LayoutParams.WRAP_CONTENT));
+-    }
+-
+-    private void setPillHeight(int h) {
+-        if (pill == null) return;
+-        ViewGroup.LayoutParams lp = pill.getLayoutParams();
+-        if (lp == null || lp.height == h) return;
+-        lp.height = h;
+-        pill.setLayoutParams(lp);
+-        if (pillBg != null) pillBg.setCornerRadius(h / 2f);
+-    }
+-
+-    /** 松手：高度弹回 baseH（带过冲），回弹结束后按需展开面板。 */
+-    private void springBack(int fromH, final boolean open) {
+-        if (fromH == baseH && !open) return;
+-        ValueAnimator va = ValueAnimator.ofInt(fromH, baseH);
+-        va.setDuration(560L);
+-        va.setInterpolator(new OvershootInterpolator(2.4f));
+-        va.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+-            @Override
+-            public void onAnimationUpdate(ValueAnimator a) {
+-                setPillHeight((Integer) a.getAnimatedValue());
+-            }
+-        });
+-        va.addListener(new AnimatorListenerAdapter() {
+-            @Override
+-            public void onAnimationEnd(Animator a) {
+-                setPillHeight(baseH);
+-                if (open) expand();
+-            }
+-        });
+-        va.start();
+     }
+ 
+     private WindowManager.LayoutParams buildParams() {
+         int type = Build.VERSION.SDK_INT >= 26
+                 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                 : WindowManager.LayoutParams.TYPE_PHONE;
+-        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+-                WindowManager.LayoutParams.WRAP_CONTENT,
+-                WindowManager.LayoutParams.WRAP_CONTENT,
++        WindowManager.LayoutParams p = new WindowManager.LayoutParams(
++                wPx, hPx,
+                 type,
+                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                         | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+-                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
++                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
++                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                 PixelFormat.TRANSLUCENT);
+-        lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+-        lp.y = Math.max(0, statusBarHeight() - dp(4));
+-        return lp;
++        p.gravity = Gravity.TOP | Gravity.START;
++
++        int sx = prefs.islandX();
++        int sy = prefs.islandY();
++        if (sx == Integer.MIN_VALUE || sy == Integer.MIN_VALUE) {
++            p.x = screenW() - wPx - dp(10);
++            p.y = statusBarHeight() + dp(50);
++        } else {
++            p.x = clampX(sx);
++            p.y = clampY(sy);
++            if (p.x <= 0) {
++                peeking = true;
++                peekSide = -1;
++                peekBaseX = p.x;
++                flip(true);          // 左边缘贴着：镜像，朝屏幕里（往右）看
++            } else if (p.x >= screenW() - wPx) {
++                peeking = true;
++                peekSide = 1;
++                peekBaseX = p.x;
++                flip(false);         // 右边缘贴着：保持原向，朝屏幕里（往左）看
++            }
++        }
++        return p;
+     }
+ 
+-    private int statusBarHeight() {
+-        int id = ctx.getResources().getIdentifier("status_bar_height", "dimen", "android");
+-        return id > 0 ? ctx.getResources().getDimensionPixelSize(id) : dp(24);
++    private int clampX(int x) {
++        // 允许贴边只露一点，但不能整个拖出屏幕
++        int min = -(int) (wPx * (1f - PEEK_RATIO));
++        int max = screenW() - (int) (wPx * PEEK_RATIO);
++        if (x < min) x = min;
++        if (x > max) x = max;
++        return x;
++    }
++
++    private int clampY(int y) {
++        int min = 0;
++        int max = screenH() - hPx;
++        if (max < min) max = min;
++        if (y < min) y = min;
++        if (y > max) y = max;
++        return y;
++    }
++
++    private void moveTo(int x, int y) {
++        if (lp == null) return;
++        lp.x = clampX(x);
++        lp.y = clampY(y);
++        try {
++            wm.updateViewLayout(root, lp);
++        } catch (Throwable ignore) {
++        }
++    }
++
++    // ------------------------------------------------------------ 拖动 / 贴边探头
++
++    /** 松手：贴近左右边缘就贴边探头，否则停在原地。 */
++    private void snapOrStay() {
++        if (lp == null) return;
++        int cx = lp.x + wPx / 2;
++        int sw = screenW();
++        if (cx <= sw * 0.34f) {
++            snapToEdge(-1);
++        } else if (cx >= sw * 0.66f) {
++            snapToEdge(1);
++        } else {
++            peeking = false;
++            peekSide = 0;
++            flip(false);
++            prefs.setIslandPos(lp.x, lp.y);
++        }
+     }
+ 
+-    // ------------------------------------------------------------ 展开 / 收起
++    private void snapToEdge(final int side) {
++        int visible = (int) (wPx * PEEK_RATIO);
++        int targetX = side < 0 ? -(wPx - visible) : screenW() - visible;
++        peekSide = side;
++        peeking = true;
++        peekBaseX = targetX;
++        lastPeekAt = System.currentTimeMillis();
++        flip(side < 0);              // 左边贴着就往右看，右边贴着就往左看
++        animateX(lp.x, targetX, 240L, true);
++        h.postDelayed(new Runnable() {
++            @Override
++            public void run() {
++                if (lp != null) prefs.setIslandPos(lp.x, lp.y);
++            }
++        }, 300L);
++    }
+ 
+-    private void expand() {
+-        if (expanded || panel == null) return;
+-        expanded = true;
+-        panel.setVisibility(View.VISIBLE);
+-        panel.setAlpha(0f);
+-        panel.setScaleY(0.7f);
+-        panel.setPivotY(0f);
+-        panel.animate().alpha(1f).scaleY(1f).setDuration(300L)
+-                .setInterpolator(new OvershootInterpolator(1.8f)).start();
+-        update();
+-    }
+-
+-    private void collapse() {
+-        if (!expanded || panel == null) return;
+-        expanded = false;
+-        panel.animate().alpha(0f).scaleY(0.7f).setDuration(170L)
++    private void flip(boolean mirror) {
++        if (gif == null) return;
++        gif.setScaleX(mirror ? -1f : 1f);
++    }
++
++    /** 贴边后隔一会儿探一下头。 */
++    private void peekNudge() {
++        if (!peeking || peekSide == 0 || lp == null) return;
++        int in = peekSide < 0 ? dp(9) : -dp(9);
++        animateX(peekBaseX, peekBaseX + in, 420L, false);
++        h.postDelayed(new Runnable() {
++            @Override
++            public void run() {
++                if (!peeking || lp == null) return;
++                animateX(peekBaseX + in, peekBaseX, 520L, false);
++            }
++        }, 900L);
++    }
++
++    private void animateX(int from, int to, long dur, boolean overshoot) {
++        if (lp == null) return;
++        cancelXAnim();
++        xAnim = ValueAnimator.ofInt(from, to);
++        xAnim.setDuration(dur);
++        xAnim.setInterpolator(overshoot ? new OvershootInterpolator(1.6f) : new AccelerateDecelerateInterpolator());
++        xAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
++            @Override
++            public void onAnimationUpdate(ValueAnimator a) {
++                if (lp == null) return;
++                lp.x = (Integer) a.getAnimatedValue();
++                try {
++                    wm.updateViewLayout(root, lp);
++                } catch (Throwable ignore) {
++                }
++            }
++        });
++        xAnim.start();
++    }
++
++    private void cancelXAnim() {
++        if (xAnim != null) {
++            try {
++                xAnim.cancel();
++            } catch (Throwable ignore) {
++            }
++            xAnim = null;
++        }
++    }
++
++    /** 点一下：探头状态下就钻出来，否则弹一下。 */
++    private void onTap() {
++        if (peeking) {
++            peeking = false;
++            peekSide = 0;
++            flip(false);
++            int to = lp.x < 0 ? dp(6) : screenW() - wPx - dp(6);
++            animateX(lp.x, to, 260L, true);
++            h.postDelayed(new Runnable() {
++                @Override
++                public void run() {
++                    if (lp != null) prefs.setIslandPos(lp.x, lp.y);
++                }
++            }, 320L);
++            return;
++        }
++        if (root == null) return;
++        root.animate().cancel();
++        root.animate().scaleX(1.12f).scaleY(1.12f).setDuration(120L)
+                 .withEndAction(new Runnable() {
+                     @Override
+                     public void run() {
+-                        if (panel != null) panel.setVisibility(View.GONE);
++                        if (root == null) return;
++                        root.animate().scaleX(1f).scaleY(1f).setDuration(300L)
++                                .setInterpolator(new OvershootInterpolator(2.6f)).start();
+                     }
+                 }).start();
+     }
+ 
+-    // ------------------------------------------------------------ 状态刷新
++    // ------------------------------------------------------------ GIF 状态
+ 
+-    private String lastPillText;
+-    private String lastPanelText;
+-    private String lastToggleText;
++    private void applyLevel(int lv) {
++        if (gif == null) return;
++        if (lv == curLevel && curDrawable != null) return;
++        Drawable d = gifOf(lv);
++        if (d == null) return;
++        if (curDrawable instanceof AnimatedImageDrawable) {
++            try {
++                ((AnimatedImageDrawable) curDrawable).stop();
++            } catch (Throwable ignore) {
++            }
++        }
++        curLevel = lv;
++        curDrawable = d;
++        gif.setImageDrawable(d);
++        if (d instanceof AnimatedImageDrawable) {
++            try {
++                ((AnimatedImageDrawable) d).start();
++            } catch (Throwable ignore) {
++            }
++        }
++    }
+ 
+-    private void update() {
+-        if (tv == null) return;
+-        boolean on = ShanaVpnService.running;
+-        long blocked = LogStore.blockedCount();
++    private Drawable gifOf(int lv) {
++        if (lv < 0 || lv >= gifCache.length) return null;
++        Drawable d = gifCache[lv];
++        if (d != null) return d;
++        try {
++            ImageDecoder.Source src = ImageDecoder.createSource(ctx.getResources(), ShanaMood.gifOf(lv));
++            d = ImageDecoder.decodeDrawable(src);
++            if (d instanceof AnimatedImageDrawable) {
++                AnimatedImageDrawable a = (AnimatedImageDrawable) d;
++                a.setRepeatCount(AnimatedImageDrawable.REPEAT_INFINITE);
++            }
++            gifCache[lv] = d;
++            return d;
++        } catch (Throwable t) {
++            return null;
++        }
++    }
+ 
+-        String s = "夏娜拦截" + (on ? " · 拦截中" : " · 未拦截")
+-                + (on && blocked > 0 ? " · 已拦 " + blocked : "");
+-        if (!s.equals(lastPillText)) {
+-            lastPillText = s;
+-            tv.setText(s);
+-            pulse();
+-        }
+-
+-        if (dot != null && (on != lastOn || dot.getBackground() == null)) {
+-            lastOn = on;
+-            GradientDrawable db = new GradientDrawable();
+-            db.setShape(GradientDrawable.OVAL);
+-            db.setColor(on ? C_GREEN : C_GREY);
+-            dot.setBackground(db);
+-            if (dotHalo != null) {
+-                GradientDrawable hb = new GradientDrawable();
+-                hb.setShape(GradientDrawable.OVAL);
+-                hb.setColor(on ? 0x332AC488 : 0x2AFFFFFF);
+-                dotHalo.setBackground(hb);
+-            }
+-        }
+-        // 面板收起时不要改里面的文字：TextView.setText 会触发一次窗口重新布局
+-        if (expanded && tvPanelStatus != null) {
+-            String p = on ? ("拦截中" + (blocked > 0 ? " · 已拦 " + blocked : "")) : "未拦截";
+-            if (!p.equals(lastPanelText)) {
+-                lastPanelText = p;
+-                tvPanelStatus.setText(p);
+-            }
+-        }
+-        if (tvPanelToggle != null) {
+-            String t = on ? "关闭拦截" : "开启拦截";
+-            if (!t.equals(lastToggleText)) {
+-                lastToggleText = t;
+-                tvPanelToggle.setText(t);
+-                tvPanelToggle.setBackground(on
+-                        ? grad(new int[]{C_RED, C_RED_DIM}, GradientDrawable.Orientation.TOP_BOTTOM, 21, 0)
+-                        : grad(new int[]{C_GREEN, C_GREEN_DIM}, GradientDrawable.Orientation.TOP_BOTTOM, 21, 0));
+-                tvPanelToggle.setTextColor(Color.WHITE);
++    private void update() {
++        if (!shown) return;
++        applyLevel(ShanaMood.level());
++        if (bubblesOpen) updateBubbles();
++        if (peeking && !dragging && !bubblesOpen) {
++            long now = System.currentTimeMillis();
++            if (now - lastPeekAt > 5000L) {
++                lastPeekAt = now;
++                peekNudge();
+             }
+         }
+     }
+ 
+-    /** 点击：放大一下再缩回，幅度适中。 */
+-    private void tapPulse() {
+-        if (pill == null) return;
+-        pill.animate().cancel();
+-        pill.animate().scaleX(1.1f).scaleY(1.1f).setDuration(110L)
+-                .setInterpolator(new DecelerateInterpolator())
+-                .withEndAction(new Runnable() {
++    // ------------------------------------------------------------ 三个泡沫球
++
++    private void openBubbles() {
++        if (bubblesOpen || !shown || wm == null || root == null) return;
++        bubblesOpen = true;
++
++        bubbleLayer = new FrameLayout(ctx);
++        bubbleLayer.setBackgroundColor(Color.TRANSPARENT);
++        bubbleLayer.setOnTouchListener(new View.OnTouchListener() {
++            @Override
++            public boolean onTouch(View v, MotionEvent e) {
++                if (e.getActionMasked() == MotionEvent.ACTION_UP
++                        || e.getActionMasked() == MotionEvent.ACTION_CANCEL) {
++                    closeBubbles();
++                }
++                return true;
++            }
++        });
++
++        bToggle = makeBubble("拦截", "开", C_GREEN);
++        bBlock = makeBubble("拦截数", "0", C_AMBER);
++        bAllow = makeBubble("放行数", "0", C_BLUE);
++        tvToggleVal = (TextView) bToggle.getTag();
++        tvBlockVal = (TextView) bBlock.getTag();
++        tvAllowVal = (TextView) bAllow.getTag();
++
++        bToggle.setOnClickListener(new View.OnClickListener() {
++            @Override
++            public void onClick(View v) {
++                IslandToggle.toggle(ctx);
++                h.postDelayed(new Runnable() {
+                     @Override
+                     public void run() {
+-                        if (pill != null) {
+-                            pill.animate().scaleX(1f).scaleY(1f).setDuration(380L)
+-                                    .setInterpolator(new OvershootInterpolator(2.4f)).start();
+-                        }
++                        updateBubbles();
++                        ShanaMood.level();
+                     }
+-                }).start();
++                }, 600L);
++            }
++        });
++
++        bubbleLp = new WindowManager.LayoutParams(
++                WindowManager.LayoutParams.MATCH_PARENT,
++                WindowManager.LayoutParams.MATCH_PARENT,
++                overlayType(),
++                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
++                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
++                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
++                PixelFormat.TRANSLUCENT);
++        bubbleLp.gravity = Gravity.TOP | Gravity.START;
++        try {
++            wm.addView(bubbleLayer, bubbleLp);
++        } catch (Throwable t) {
++            bubblesOpen = false;
++            bubbleLayer = null;
++            return;
++        }
++        lastToggleVal = null;
++        lastBlockVal = null;
++        lastAllowVal = null;
++        updateBubbles();
++        // 等悬浮层量好尺寸再摆球：坐标按悬浮层自己的坐标系算，不受窗口 inset 影响
++        bubbleLayer.post(new Runnable() {
++            @Override
++            public void run() {
++                if (!bubblesOpen || bubbleLayer == null || root == null) return;
++                int[] il = new int[2];
++                int[] ll = new int[2];
++                root.getLocationOnScreen(il);
++                bubbleLayer.getLocationOnScreen(ll);
++                int cx = il[0] + root.getWidth() / 2 - ll[0];
++                int cy = il[1] + root.getHeight() / 2 - ll[1];
++                layoutBubbles(cx, cy);
++                // 开场：三个球从中间弹出来
++                for (View b : new View[]{bToggle, bBlock, bAllow}) {
++                    if (b == null) continue;
++                    b.setScaleX(0.3f);
++                    b.setScaleY(0.3f);
++                    b.setAlpha(0f);
++                    b.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(260L)
++                            .setInterpolator(new OvershootInterpolator(2.6f)).start();
++                }
++            }
++        });
+     }
+ 
+-    private void pulse() {
+-        if (pill == null) return;
+-        pill.animate().cancel();
+-        pill.animate().scaleX(1.04f).scaleY(1.04f).setDuration(90L)
+-                .withEndAction(new Runnable() {
+-                    @Override
+-                    public void run() {
+-                        if (pill != null) {
+-                            pill.animate().scaleX(1f).scaleY(1f).setDuration(260L)
+-                                    .setInterpolator(new OvershootInterpolator(2.6f)).start();
++    /**
++     * 三个球围着夏娜碳摆：优先「左上 / 右上 / 正下」，贴边或贴顶放不下时换扇形
++     * （右侧扇形 / 左侧扇形 / 下方扇形 / 上方扇形），都放不下再缩半径。
++     */
++    private void layoutBubbles(int cx, int cy) {
++        int s = dp(BUBBLE_DP);
++        int w = bubbleLayer != null && bubbleLayer.getWidth() > 0 ? bubbleLayer.getWidth() : screenW();
++        int h = bubbleLayer != null && bubbleLayer.getHeight() > 0 ? bubbleLayer.getHeight() : screenH();
++        int minX = dp(8), maxX = w - s - dp(8);
++        int minY = dp(8), maxY = h - s - dp(8);
++        double baseR = Math.hypot(wPx / 2.0, hPx / 2.0) + s / 2.0 + dp(8);
++
++        int[][] sets = {
++                {-150, -30, 90},   // 左上 / 右上 / 正下
++                {150, 30, -90},    // 左下 / 右下 / 正上
++                {-60, 0, 60},      // 右侧扇形
++                {120, 180, 240},   // 左侧扇形
++                {30, 90, 150},     // 下方扇形
++                {-150, -90, -30},  // 上方扇形
++                {0, 120, 240},
++                {60, 180, 300},
++        };
++        int[] bx = new int[3];
++        int[] by = new int[3];
++        boolean fitted = false;
++        for (double r = baseR; r >= baseR - dp(30) && !fitted; r -= dp(6)) {
++            for (int[] set : sets) {
++                boolean ok = true;
++                for (int i = 0; i < 3; i++) {
++                    double a = Math.toRadians(set[i]);
++                    int x = (int) Math.round(cx + Math.cos(a) * r - s / 2.0);
++                    int y = (int) Math.round(cy + Math.sin(a) * r - s / 2.0);
++                    if (x < minX || x > maxX || y < minY || y > maxY) {
++                        ok = false;
++                        break;
++                    }
++                    bx[i] = x;
++                    by[i] = y;
++                }
++                if (ok) {
++                    fitted = true;
++                    break;
++                }
++            }
++        }
++        if (!fitted) {
++            // 贴在角落时上面那几组都放不下：绕着中心扫一圈，找能连续容纳三个球的最长角度区间
++            double cminX = minX + s / 2.0, cmaxX = maxX + s / 2.0;
++            double cminY = minY + s / 2.0, cmaxY = maxY + s / 2.0;
++            boolean[] okdeg = new boolean[720];
++            for (int step = 0; step < 50 && !fitted; step++) {
++                double r = step < 6 ? baseR - step * dp(6) : baseR + (step - 5) * dp(6);
++                if (r < s) continue;
++                for (int d = 0; d < 720; d++) {
++                    double a = Math.toRadians(d * 0.5);
++                    double x = cx + Math.cos(a) * r;
++                    double y = cy + Math.sin(a) * r;
++                    okdeg[d] = x >= cminX && x <= cmaxX && y >= cminY && y <= cmaxY;
++                }
++                int bestLen = 0, bestStart = 0;
++                for (int i = 0; i < 720; i++) {
++                    if (okdeg[i] && !okdeg[(i + 719) % 720]) {
++                        int l = 0;
++                        while (l < 720 && okdeg[(i + l) % 720]) l++;
++                        if (l > bestLen) {
++                            bestLen = l;
++                            bestStart = i;
+                         }
+                     }
+-                }).start();
++                }
++                if (bestLen == 0) continue;
++                double spanDeg = bestLen * 0.5;
++                double needDeg = 4.0 * Math.toDegrees(Math.asin(Math.min(1.0, s / (2.0 * r))));
++                if (spanDeg < needDeg + 2) continue;
++                double a0 = bestStart * 0.5;
++                double a1 = a0 + spanDeg;
++                double[] ang = {a0, (a0 + a1) / 2.0, a1};
++                for (int i = 0; i < 3; i++) {
++                    double a = Math.toRadians(ang[i]);
++                    bx[i] = (int) Math.round(cx + Math.cos(a) * r - s / 2.0);
++                    by[i] = (int) Math.round(cy + Math.sin(a) * r - s / 2.0);
++                }
++                fitted = true;
++            }
++        }
++        if (!fitted) {
++            double[] ang = {-150, -30, 90};
++            for (int i = 0; i < 3; i++) {
++                double a = Math.toRadians(ang[i]);
++                bx[i] = (int) Math.round(cx + Math.cos(a) * baseR - s / 2.0);
++                by[i] = (int) Math.round(cy + Math.sin(a) * baseR - s / 2.0);
++            }
++        }
++        placeBubble(bToggle, bx[0], by[0], s, minX, maxX, minY, maxY);
++        placeBubble(bBlock, bx[1], by[1], s, minX, maxX, minY, maxY);
++        placeBubble(bAllow, bx[2], by[2], s, minX, maxX, minY, maxY);
++    }
++
++    private int overlayType() {
++        return Build.VERSION.SDK_INT >= 26
++                ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
++                : WindowManager.LayoutParams.TYPE_PHONE;
++    }
++
++    private LinearLayout makeBubble(String title, String value, int accent) {
++        LinearLayout box = new LinearLayout(ctx);
++        box.setOrientation(LinearLayout.VERTICAL);
++        box.setGravity(Gravity.CENTER);
++        box.setBackground(oval(0xF2141917, accent, dp(2)));
++        box.setElevation(dp(10));
++        box.setClickable(true);
++
++        TextView t1 = new TextView(ctx);
++        t1.setText(title);
++        t1.setTextColor(C_TEXT_DIM);
++        t1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
++        t1.setGravity(Gravity.CENTER);
++        t1.setIncludeFontPadding(false);
++        t1.setTypeface(medium());
++        box.addView(t1, new LinearLayout.LayoutParams(
++                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
++
++        TextView t2 = new TextView(ctx);
++        t2.setText(value);
++        t2.setTextColor(C_TEXT);
++        t2.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
++        t2.setGravity(Gravity.CENTER);
++        t2.setIncludeFontPadding(false);
++        t2.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
++        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(
++                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
++        lp2.topMargin = dp(1);
++        box.addView(t2, lp2);
++
++        box.setTag(t2);
++        return box;
++    }
++
++    private void placeBubble(View v, int x, int y, int s, int minX, int maxX, int minY, int maxY) {
++        if (v == null || bubbleLayer == null) return;
++        int left = Math.max(minX, Math.min(x, maxX));
++        int top = Math.max(minY, Math.min(y, maxY));
++        FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(s, s);
++        flp.gravity = Gravity.TOP | Gravity.START;
++        flp.leftMargin = left;
++        flp.topMargin = top;
++        bubbleLayer.addView(v, flp);
++    }
++
++    private void updateBubbles() {
++        if (!bubblesOpen) return;
++        boolean on = ShanaVpnService.running;
++
++        String tv = on ? "开" : "关";
++        if (!tv.equals(lastToggleVal)) {
++            lastToggleVal = tv;
++            if (tvToggleVal != null) tvToggleVal.setText(tv);
++            if (bToggle != null) bToggle.setBackground(oval(0xF2141917, on ? C_GREEN : C_RED, dp(2)));
++        }
++        String blk = String.valueOf(LogStore.blockedCount());
++        if (!blk.equals(lastBlockVal)) {
++            lastBlockVal = blk;
++            if (tvBlockVal != null) tvBlockVal.setText(blk);
++        }
++        String alw = String.valueOf(LogStore.allowedCount());
++        if (!alw.equals(lastAllowVal)) {
++            lastAllowVal = alw;
++            if (tvAllowVal != null) tvAllowVal.setText(alw);
++        }
++    }
++
++    private void closeBubbles() {
++        if (!bubblesOpen) return;
++        bubblesOpen = false;
++        try {
++            if (bubbleLayer != null) wm.removeView(bubbleLayer);
++        } catch (Throwable ignore) {
++        }
++        bubbleLayer = null;
++        bubbleLp = null;
++        bToggle = null;
++        bBlock = null;
++        bAllow = null;
++        tvToggleVal = null;
++        tvBlockVal = null;
++        tvAllowVal = null;
+     }
+ }
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/FloatingService.java shana219new/app/src/main/java/com/shana/tan/FloatingService.java
+--- shana219/app/src/main/java/com/shana/tan/FloatingService.java	1970-01-01 08:00:00.000000000 +0800
++++ shana219new/app/src/main/java/com/shana/tan/FloatingService.java	2026-12-25 01:55:58.896999388 +0800
+@@ -0,0 +1,141 @@
++package com.shana.tan;
++
++import android.app.Notification;
++import android.app.NotificationChannel;
++import android.app.NotificationManager;
++import android.app.PendingIntent;
++import android.app.Service;
++import android.content.Intent;
++import android.os.Build;
++import android.os.IBinder;
++
++/**
++ * 夏娜碳悬浮窗的宿主：前台服务。
++ *
++ * 悬浮窗就是这个应用的「前台」：只要它挂在屏幕上，进程就是前台服务级别的重要度，
++ * 系统不会把进程当后台缓存清掉 —— 后台的夏娜拦截主页、已选应用和规则都在内存里，
++ * 切回来是原样，不会被重建。反过来进程活着，悬浮窗也一直在。
++ *
++ * START_STICKY：被系统回收后会自动重建服务，再把悬浮窗挂回去。
++ */
++public class FloatingService extends Service {
++
++    public static final String ACTION_START = "com.shana.tan.action.FLOAT_START";
++    public static final String ACTION_STOP = "com.shana.tan.action.FLOAT_STOP";
++
++    private static final String CHANNEL_ID = "shana_float";
++    private static final int NOTIF_ID = 20260102;
++
++    public static volatile boolean running = false;
++
++    private FloatingIsland island;
++
++    @Override
++    public void onCreate() {
++        super.onCreate();
++        createChannel();
++    }
++
++    @Override
++    public int onStartCommand(Intent intent, int flags, int startId) {
++        String action = intent == null ? ACTION_START : intent.getAction();
++        if (ACTION_STOP.equals(action)) {
++            // 从通知栏点「关闭悬浮窗」也要把设置里的开关同步关掉，免得下次打开应用又冒出来
++            try {
++                new Prefs(this).setIslandEnabled(false);
++            } catch (Throwable ignore) {
++            }
++            stopSelf();
++            return START_NOT_STICKY;
++        }
++
++        startForegroundSafely();
++        showIsland();
++        running = true;
++        return START_STICKY;
++    }
++
++    private void showIsland() {
++        if (!FloatingIsland.canShow(this)) return;
++        if (island == null) island = new FloatingIsland(this);
++        island.show();
++    }
++
++    @Override
++    public void onDestroy() {
++        running = false;
++        if (island != null) {
++            island.hide();
++            island = null;
++        }
++        try {
++            stopForeground(true);
++        } catch (Throwable ignore) {
++        }
++        super.onDestroy();
++    }
++
++    /** 从最近任务划掉卡片：服务照跑，悬浮窗和进程都留着。 */
++    @Override
++    public void onTaskRemoved(Intent rootIntent) {
++        // 不 stopSelf，保持前台
++    }
++
++    @Override
++    public IBinder onBind(Intent intent) {
++        return null;
++    }
++
++    private void startForegroundSafely() {
++        try {
++            Notification n = buildNotification();
++            if (Build.VERSION.SDK_INT >= 34) {
++                startForeground(NOTIF_ID, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
++            } else {
++                startForeground(NOTIF_ID, n);
++            }
++        } catch (Throwable t) {
++            try {
++                startForeground(NOTIF_ID, buildNotification());
++            } catch (Throwable ignore) {
++            }
++        }
++    }
++
++    private void createChannel() {
++        if (Build.VERSION.SDK_INT >= 26) {
++            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
++            NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "夏娜碳悬浮窗",
++                    NotificationManager.IMPORTANCE_LOW);
++            ch.setDescription("夏娜碳悬浮窗保活");
++            ch.setShowBadge(false);
++            nm.createNotificationChannel(ch);
++        }
++    }
++
++    private Notification buildNotification() {
++        Intent open = new Intent(this, MainActivity.class);
++        open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
++        PendingIntent pOpen = PendingIntent.getActivity(this, 3, open,
++                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
++
++        Notification.Builder nb;
++        if (Build.VERSION.SDK_INT >= 26) nb = new Notification.Builder(this, CHANNEL_ID);
++        else nb = new Notification.Builder(this);
++        nb.setContentTitle("夏娜碳悬浮窗")
++                .setContentText("前台保活中 · 点击回到夏娜拦截")
++                .setSmallIcon(R.drawable.notif_icon)
++                .setContentIntent(pOpen)
++                .setOngoing(true)
++                .setOnlyAlertOnce(true)
++                .setShowWhen(false);
++
++        Intent stop = new Intent(this, FloatingService.class);
++        stop.setAction(ACTION_STOP);
++        PendingIntent pStop = PendingIntent.getService(this, 4, stop,
++                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
++        nb.addAction(new Notification.Action.Builder(
++                android.R.drawable.ic_delete, "关闭悬浮窗", pStop).build());
++        return nb.build();
++    }
++}
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/HomeScreen.kt shana219new/app/src/main/java/com/shana/tan/HomeScreen.kt
+--- shana219/app/src/main/java/com/shana/tan/HomeScreen.kt	2026-12-24 22:38:50.000000000 +0800
++++ shana219new/app/src/main/java/com/shana/tan/HomeScreen.kt	2026-12-25 00:08:53.718990912 +0800
+@@ -1,7 +1,10 @@
+ package com.shana.tan
+ 
++import androidx.compose.foundation.Image
++import androidx.compose.foundation.background
+ import androidx.compose.foundation.clickable
+ import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.shape.CircleShape
+ import androidx.compose.foundation.verticalScroll
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Box
+@@ -20,6 +23,7 @@
+ import androidx.compose.foundation.layout.offset
+ import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.layout.width
+ import androidx.compose.foundation.layout.statusBars
+ import androidx.compose.material.icons.Icons
+ import androidx.compose.material.icons.rounded.CheckCircleOutline
+@@ -33,8 +37,13 @@
+ import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.alpha
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.graphics.Brush
+ import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.layout.ContentScale
+ import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.res.painterResource
+ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.unit.Dp
+ import androidx.compose.ui.unit.dp
+@@ -80,6 +89,7 @@
+     val selected = prefs.getSelectedApps().size
+     val blocked = LogStore.blockedCount()
+     val allowed = LogStore.allowedCount()
++    val mood = MoodState.level
+ 
+     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+ 
+@@ -120,6 +130,13 @@
+                     modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                     verticalAlignment = Alignment.CenterVertically
+                 ) {
++                    Image(
++                        painter = painterResource(id = R.drawable.shana_avatar),
++                        contentDescription = null,
++                        contentScale = ContentScale.Crop,
++                        modifier = Modifier.size(34.dp).clip(CircleShape)
++                    )
++                    Spacer(Modifier.width(8.dp))
+                     Text(
+                         text = "夏娜拦截",
+                         fontSize = 22.sp,
+@@ -138,7 +155,7 @@
+                     )
+                 }
+ 
+-                StatusCard(running, selected, prefs.whitelistMode(), onToggleVpn)
++                StatusCard(running, selected, prefs.whitelistMode(), mood, onToggleVpn)
+ 
+                 SmallTitle(text = "统计")
+                 InfoCard(blocked, allowed, selected)
+@@ -232,53 +249,65 @@
+ }
+ 
+ @Composable
+-private fun StatusCard(running: Boolean, selected: Int, whitelist: Boolean, onClick: () -> Unit) {
+-    val cs = MiuixTheme.colorScheme
++private fun StatusCard(running: Boolean, selected: Int, whitelist: Boolean, mood: Int, onClick: () -> Unit) {
+     Card(
+         modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+-        colors = CardDefaults.defaultColors(
+-            color = if (running) Color(0xFFDFFAE4) else cs.surfaceContainer
+-        ),
++        colors = CardDefaults.defaultColors(color = Color(0xFF0B0F0D)),
+         onClick = onClick,
+         showIndication = true,
+         pressFeedbackType = PressFeedbackType.Tilt
+     ) {
+         Box(modifier = Modifier.fillMaxWidth().height(132.dp)) {
++            // 夏娜背景图
++            Image(
++                painter = painterResource(id = R.drawable.shana_card_bg),
++                contentDescription = null,
++                contentScale = ContentScale.Crop,
++                modifier = Modifier.matchParentSize()
++            )
++            // 左侧压暗，保证文字看得清
+             Box(
+-                modifier = Modifier.fillMaxSize().offset(24.dp, 28.dp),
+-                contentAlignment = Alignment.BottomEnd
+-            ) {
+-                Icon(
+-                    modifier = Modifier.size(110.dp),
+-                    imageVector = Icons.Rounded.CheckCircleOutline,
+-                    tint = if (running) Color(0xFF36D167) else cs.onSurfaceVariantSummary,
+-                    contentDescription = null
+-                )
+-            }
++                modifier = Modifier
++                    .matchParentSize()
++                    .background(
++                        Brush.horizontalGradient(
++                            listOf(Color(0xF20A0D0C), Color(0xB30A0D0C), Color(0x1A0A0D0C))
++                        )
++                    )
++            )
+             Box(
+-                modifier = Modifier.fillMaxSize().padding(16.dp, 10.dp),
+-                contentAlignment = Alignment.BottomStart
++                modifier = Modifier.fillMaxSize().padding(16.dp, 12.dp),
++                contentAlignment = Alignment.TopEnd
+             ) {
+                 Text(
+                     text = if (running) "VPN" else "OFF",
+-                    fontSize = 16.sp,
+-                    fontWeight = FontWeight.Medium
++                    fontSize = 15.sp,
++                    fontWeight = FontWeight.Medium,
++                    color = Color(0xCCFFFFFF)
+                 )
+             }
+             Box(
+                 modifier = Modifier.fillMaxSize().padding(16.dp, 14.dp),
+-                contentAlignment = Alignment.TopStart
++                contentAlignment = Alignment.BottomStart
+             ) {
+                 Column {
+                     Text(
+                         text = if (running) "拦截中" else "未开启",
+                         fontSize = 22.sp,
+-                        fontWeight = FontWeight.SemiBold
++                        fontWeight = FontWeight.SemiBold,
++                        color = Color.White
+                     )
+-                    Spacer(Modifier.height(1.dp))
++                    Spacer(Modifier.height(2.dp))
+                     Text(
+                         text = "已选 $selected 个应用 · " + (if (whitelist) "白名单模式" else "黑名单模式"),
+-                        fontSize = 15.sp
++                        fontSize = 14.sp,
++                        color = Color(0xE6FFFFFF)
++                    )
++                    Spacer(Modifier.height(2.dp))
++                    Text(
++                        text = "夏娜碳 · " + ShanaMood.nameOf(mood),
++                        fontSize = 12.sp,
++                        color = Color(0xFFFFD9A0)
+                     )
+                 }
+             }
+@@ -319,8 +348,18 @@
+ @Composable
+ private fun InfoCard(blocked: Long, allowed: Long, selected: Int) {
+     Card(modifier = Modifier.fillMaxWidth()) {
+-        InfoText(Icons.Rounded.CheckCircleOutline, "拦截", blocked.toString())
+-        InfoText(Icons.Rounded.Sync, "放行", allowed.toString())
+-        InfoText(Icons.Rounded.CheckCircleOutline, "已选应用", selected.toString(), bottomPadding = 0.dp)
++        Box(modifier = Modifier.fillMaxWidth()) {
++            Image(
++                painter = painterResource(id = R.drawable.shana_info_bg),
++                contentDescription = null,
++                contentScale = ContentScale.Crop,
++                modifier = Modifier.matchParentSize().alpha(0.16f)
++            )
++            Column {
++                InfoText(Icons.Rounded.CheckCircleOutline, "拦截", blocked.toString())
++                InfoText(Icons.Rounded.Sync, "放行", allowed.toString())
++                InfoText(Icons.Rounded.CheckCircleOutline, "已选应用", selected.toString(), bottomPadding = 0.dp)
++            }
++        }
+     }
+ }
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/HostsRules.java shana219new/app/src/main/java/com/shana/tan/HostsRules.java
+--- shana219/app/src/main/java/com/shana/tan/HostsRules.java	1970-01-01 08:00:00.000000000 +0800
++++ shana219new/app/src/main/java/com/shana/tan/HostsRules.java	2026-12-26 13:05:44.703980416 +0800
+@@ -0,0 +1,158 @@
++package com.shana.tan;
++
++import java.net.InetAddress;
++import java.util.Locale;
++import java.util.concurrent.ConcurrentHashMap;
++import java.util.regex.Matcher;
++import java.util.regex.Pattern;
++
++/**
++ * Virtual Hosts 同款的 hosts 规则表。
++ *
++ * 规则格式（就是 hosts 文件写法）：
++ *   0.0.0.0 example.com
++ *   0.0.0.0 .example.com     // 带点前缀：自己 + 所有子域名
++ *   127.0.0.1 a.b.com
++ *   ::1      v6.example.com
++ *
++ * 解析和匹配照抄 Virtual Hosts（com.github.xfalcon.vhosts）：
++ *  - 行过滤正则：^\s*(#?)\s*(\S*)\s*([^#]*)#?(.*)$
++ *      组 2 = IP，组 3 = 域名（空白分隔可写多个）；# 后面是注释；整行以 # 开头跳过；行长 > 1000 跳过
++ *  - key 一律在域名后补 "."（跟 dnsjava 的 Name.toString() 一致）
++ *  - 查询时先按全名查，再依次按 "." 切出后缀（".cg.qq.com." 这种）逐级查，命中即返回
++ *  - IPv4 规则放 v4 表、IPv6 规则放 v6 表，A 查 v4、AAAA 查 v6（跟它一样）
++ */
++public final class HostsRules {
++
++    private static final Pattern LINE = Pattern.compile("^\\s*(#?)\\s*(\\S*)\\s*([^#]*)#?(.*)$");
++
++    private final ConcurrentHashMap<String, InetAddress> v4 = new ConcurrentHashMap<String, InetAddress>();
++    private final ConcurrentHashMap<String, InetAddress> v6 = new ConcurrentHashMap<String, InetAddress>();
++    private volatile int count;
++
++    public int size() {
++        return count;
++    }
++
++    public boolean isEmpty() {
++        return count == 0;
++    }
++
++    public void clear() {
++        v4.clear();
++        v6.clear();
++        count = 0;
++    }
++
++    /** 解析整段 hosts 文本。 */
++    public void parse(String text) {
++        if (text == null) return;
++        for (String line : text.split("\\r?\\n")) {
++            parseLine(line);
++        }
++    }
++
++    /** 解析一行；不合法的行直接跳过（跟 Virtual Hosts 一样静默忽略）。 */
++    public void parseLine(String line) {
++        if (line == null) return;
++        if (line.length() > 1000) return;
++        if (line.startsWith("#")) return;
++        Matcher m = LINE.matcher(line);
++        if (!m.matches()) return;
++        if ("#".equals(m.group(1))) return;
++        String first = m.group(2) == null ? "" : m.group(2).trim();
++        String rest = m.group(3) == null ? "" : m.group(3).trim();
++        if (first.length() == 0 || rest.length() == 0) return;
++
++        // 一行可以写多个 IP + 多个域名：::1 127.0.0.1 example.com
++        // （开头的连续 IP 都算，后面剩下的都是域名）
++        InetAddress firstAddr = parseIp(first);
++        if (firstAddr == null) return;
++        java.util.ArrayList<InetAddress> ips = new java.util.ArrayList<InetAddress>(2);
++        ips.add(firstAddr);
++        String[] toks = rest.split("\\s+");
++        int i = 0;
++        while (i < toks.length) {
++            InetAddress extra = parseIp(toks[i]);
++            if (extra == null) break;
++            ips.add(extra);
++            i++;
++        }
++        if (i >= toks.length) return;                 // 只有 IP 没有域名
++
++        for (; i < toks.length; i++) {
++            String h = toks[i].trim().toLowerCase(Locale.US);
++            if (h.length() == 0) continue;
++            if (h.startsWith("*.")) h = h.substring(1);      // *.cg.qq.com → .cg.qq.com
++            if (!h.endsWith(".")) h = h + ".";
++            for (InetAddress addr : ips) {
++                ConcurrentHashMap<String, InetAddress> map = addr instanceof java.net.Inet6Address ? v6 : v4;
++                if (map.put(h, addr) == null) count++;
++            }
++        }
++    }
++
++    /** 只认 IP 字面量，绝不触发 DNS 查询（域名会返回 null）。 */
++    private static InetAddress parseIp(String s) {
++        if (s == null) return null;
++        s = s.trim();
++        if (s.length() == 0) return null;
++        if (s.indexOf(':') >= 0) {
++            for (int i = 0; i < s.length(); i++) {
++                char c = s.charAt(i);
++                boolean ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
++                        || (c >= 'A' && c <= 'F') || c == ':' || c == '.' || c == '%';
++                if (!ok) return null;
++            }
++        } else {
++            int dots = 0, num = 0;
++            for (int i = 0; i < s.length(); i++) {
++                char c = s.charAt(i);
++                if (c >= '0' && c <= '9') {
++                    num = num * 10 + (c - '0');
++                    if (num > 255) return null;
++                } else if (c == '.') {
++                    dots++;
++                    num = 0;
++                } else {
++                    return null;
++                }
++            }
++            if (dots != 3) return null;
++        }
++        try {
++            return InetAddress.getByName(s);
++        } catch (Throwable t) {
++            return null;
++        }
++    }
++
++    /**
++     * 查 hosts 表。
++     * @param qname 查询域名（带不带尾点都行，大小写都行）
++     * @param ipv6  true = AAAA 查询查 v6 表，false = A 查询查 v4 表
++     */
++    public InetAddress lookup(String qname, boolean ipv6) {
++        if (qname == null) return null;
++        ConcurrentHashMap<String, InetAddress> map = ipv6 ? v6 : v4;
++        if (map.isEmpty()) return null;
++
++        String n = qname.toLowerCase(Locale.US);
++        if (!n.endsWith(".")) n = n + ".";
++        InetAddress a = map.get(n);
++        if (a != null) return a;
++
++        // 跟 Virtual Hosts 一样的后缀尝法：s = "." + name，再逐个 "." 往后切
++        String s = "." + n;
++        int i = s.indexOf('.');
++        while (i >= 0) {
++            String sub = s.substring(i);
++            if (sub.length() > 1) {
++                a = map.get(sub);
++                if (a != null) return a;
++            }
++            i = s.indexOf('.', i + 1);
++        }
++        return null;
++    }
++}
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/IpPortRules.java shana219new/app/src/main/java/com/shana/tan/IpPortRules.java
+--- shana219/app/src/main/java/com/shana/tan/IpPortRules.java	1970-01-01 08:00:00.000000000 +0800
++++ shana219new/app/src/main/java/com/shana/tan/IpPortRules.java	2026-12-26 21:14:33.524997605 +0800
+@@ -0,0 +1,233 @@
++package com.shana.tan;
++
++import java.net.InetAddress;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.Locale;
++
++/**
++ * IP / 端口 规则 —— 夏娜拦截自己原来的方案（2.19.1 那套），不用 NoRoot Firewall 的写法。
++ *
++ *   ip:    单地址或 CIDR      120.221.165.126 / 36.155.202.119 / 36.155.202.0/24 / fd00::/8
++ *   port:  单端口或 lo-hi     17500 / 8013 / 10000-10500
++ *
++ * 判定：ip 命中 或 port 命中 就算命中（黑名单 = 拦，白名单 = 只放行命中的）。
++ */
++public final class IpPortRules {
++
++    public static final class IpRule {
++        public final byte[] net;
++        public final int prefix;
++        public final String text;
++
++        IpRule(byte[] net, int prefix, String text) {
++            this.net = net;
++            this.prefix = prefix;
++            this.text = text;
++        }
++    }
++
++    public static final class PortRule {
++        public final int lo;
++        public final int hi;
++        public final String text;
++
++        PortRule(int lo, int hi, String text) {
++            this.lo = lo;
++            this.hi = hi;
++            this.text = text;
++        }
++    }
++
++    private final List<IpRule> ips = new ArrayList<IpRule>();
++    private final List<PortRule> ports = new ArrayList<PortRule>();
++    private long[] portBits;
++
++    public int ipCount() {
++        return ips.size();
++    }
++
++    public int portCount() {
++        return ports.size();
++    }
++
++    public int size() {
++        return ips.size() + ports.size();
++    }
++
++    public void clear() {
++        ips.clear();
++        ports.clear();
++        portBits = null;
++    }
++
++    // ------------------------------------------------------------ 解析
++
++    /** 加一条 IP 规则：单地址或 CIDR。写不成 IP 的（比如 IP:端口）只取冒号前面的 IP。 */
++    public boolean addIp(String text) {
++        if (text == null) return false;
++        String t = text.trim();
++        if (t.length() == 0) return false;
++        try {
++            // 兼容写成 1.2.3.4:443 的：只当 IP 规则（端口请写 port: 段）
++            int c = t.lastIndexOf(':');
++            if (c > 0 && t.indexOf(':') == c) {
++                String p = t.substring(c + 1);
++                boolean num = p.length() > 0 && p.length() <= 5;
++                for (int i = 0; num && i < p.length(); i++) {
++                    if (p.charAt(i) < '0' || p.charAt(i) > '9') num = false;
++                }
++                if (num) t = t.substring(0, c);
++            }
++            int slash = t.indexOf('/');
++            String addr = slash >= 0 ? t.substring(0, slash) : t;
++            if (!isIpLiteral(addr)) return false;
++            byte[] net = InetAddress.getByName(addr).getAddress();
++            int prefix = slash >= 0 ? Integer.parseInt(t.substring(slash + 1).trim()) : net.length * 8;
++            if (prefix < 0 || prefix > net.length * 8) prefix = net.length * 8;
++            ips.add(new IpRule(net, prefix, t));
++            return true;
++        } catch (Throwable e) {
++            return false;
++        }
++    }
++
++    /** 加一条端口规则：8080 或 10000-10500。 */
++    public boolean addPort(String text) {
++        if (text == null) return false;
++        String t = text.trim();
++        if (t.length() == 0) return false;
++        try {
++            int dash = t.indexOf('-');
++            int lo;
++            int hi;
++            if (dash > 0) {
++                lo = Integer.parseInt(t.substring(0, dash).trim());
++                hi = Integer.parseInt(t.substring(dash + 1).trim());
++                if (lo > hi) {
++                    int tmp = lo;
++                    lo = hi;
++                    hi = tmp;
++                }
++            } else {
++                lo = hi = Integer.parseInt(t);
++            }
++            if (lo < 0 || hi > 65535) return false;
++            ports.add(new PortRule(lo, hi, t));
++            portBits = null;
++            return true;
++        } catch (Throwable e) {
++            return false;
++        }
++    }
++
++    /** 只认 IP 字面量（不触发 DNS 查询）。 */
++    static boolean isIpLiteral(String s) {
++        if (s == null) return false;
++        s = s.trim();
++        if (s.length() == 0) return false;
++        if (s.indexOf(':') >= 0) {
++            for (int i = 0; i < s.length(); i++) {
++                char c = s.charAt(i);
++                boolean ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
++                        || (c >= 'A' && c <= 'F') || c == ':' || c == '.';
++                if (!ok) return false;
++            }
++            return true;
++        }
++        int dots = 0;
++        int num = 0;
++        for (int i = 0; i < s.length(); i++) {
++            char c = s.charAt(i);
++            if (c >= '0' && c <= '9') {
++                num = num * 10 + (c - '0');
++                if (num > 255) return false;
++            } else if (c == '.') {
++                dots++;
++                num = 0;
++            } else {
++                return false;
++            }
++        }
++        return dots == 3;
++    }
++
++    // ------------------------------------------------------------ 匹配
++
++    public boolean matchesIp(byte[] addr) {
++        if (addr == null || ips.isEmpty()) return false;
++        byte[] a = addr;
++        if (a.length == 16 && isV4Mapped(a)) {
++            byte[] v4 = new byte[]{a[12], a[13], a[14], a[15]};
++            a = v4;
++        }
++        for (IpRule r : ips) {
++            if (prefixMatch(r.net, r.prefix, a)) return true;
++        }
++        return false;
++    }
++
++    public boolean matchesPort(int port) {
++        if (ports.isEmpty() || port <= 0 || port > 65535) return false;
++        long[] bits = portBits;
++        if (bits == null) {
++            bits = new long[1024];
++            for (PortRule r : ports) {
++                for (int p = Math.max(1, r.lo); p <= Math.min(65535, r.hi); p++) {
++                    bits[p >>> 6] |= (1L << (p & 63));
++                }
++            }
++            portBits = bits;
++        }
++        return (bits[port >>> 6] & (1L << (port & 63))) != 0L;
++    }
++
++    /** 命中的 IP 规则文字（没有返回 null）。 */
++    public String matchedIpText(byte[] addr) {
++        if (addr == null) return null;
++        byte[] a = addr;
++        if (a.length == 16 && isV4Mapped(a)) a = new byte[]{a[12], a[13], a[14], a[15]};
++        for (IpRule r : ips) {
++            if (prefixMatch(r.net, r.prefix, a)) return r.text;
++        }
++        return null;
++    }
++
++    public String matchedPortText(int port) {
++        for (PortRule r : ports) {
++            if (port >= r.lo && port <= r.hi) return r.text;
++        }
++        return null;
++    }
++
++    private static boolean prefixMatch(byte[] net, int prefix, byte[] addr) {
++        if (net == null || addr == null) return false;
++        if (net.length != addr.length) return false;
++        int full = prefix / 8;
++        int rem = prefix % 8;
++        if (full > net.length) full = net.length;
++        for (int i = 0; i < full; i++) {
++            if (net[i] != addr[i]) return false;
++        }
++        if (rem > 0 && full < net.length) {
++            int mask = (0xFF << (8 - rem)) & 0xFF;
++            if ((net[full] & mask) != (addr[full] & mask)) return false;
++        }
++        return true;
++    }
++
++    private static boolean isV4Mapped(byte[] a) {
++        for (int i = 0; i < 10; i++) {
++            if (a[i] != 0) return false;
++        }
++        return a[10] == (byte) 0xFF && a[11] == (byte) 0xFF;
++    }
++
++    public String toString() {
++        return "IpPortRules{ip=" + ips.size() + ", port=" + ports.size() + "}";
++    }
++
++    static String lower(String s) {
++        return s == null ? "" : s.toLowerCase(Locale.US);
++    }
++}
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/IslandManager.java shana219new/app/src/main/java/com/shana/tan/IslandManager.java
+--- shana219/app/src/main/java/com/shana/tan/IslandManager.java	2026-12-24 20:11:38.000000000 +0800
++++ shana219new/app/src/main/java/com/shana/tan/IslandManager.java	2026-12-25 01:52:46.620999461 +0800
+@@ -1,14 +1,22 @@
+ package com.shana.tan;
+ 
+ import android.content.Context;
++import android.content.Intent;
++import android.os.Build;
+ 
+-/** 灵动岛的统一入口：进程活着就一直挂着，设置改了立刻重建。 */
++/**
++ * 夏娜碳悬浮窗的统一入口。
++ *
++ * 悬浮窗由前台服务 FloatingService 托管：它在 = 进程是前台保活状态；
++ * 这里的 showIfPossible() 就是把前台服务拉起来，hide() 把它停掉。
++ */
+ public final class IslandManager {
+ 
+     private static IslandManager inst;
+ 
+     private final Context ctx;
+-    private FloatingIsland island;
++    /** 前台服务拉不起来时的兜底：进程内直接挂一个悬浮窗。 */
++    private FloatingIsland fallback;
+ 
+     private IslandManager(Context c) {
+         ctx = c.getApplicationContext();
+@@ -22,27 +30,39 @@
+     /** 按当前设置尝试显示（需要悬浮窗权限）。 */
+     public void showIfPossible() {
+         if (!FloatingIsland.canShow(ctx)) return;
+-        if (island == null) island = new FloatingIsland(ctx);
+-        island.show();
++        try {
++            Intent i = new Intent(ctx, FloatingService.class);
++            i.setAction(FloatingService.ACTION_START);
++            if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i);
++            else ctx.startService(i);
++        } catch (Throwable t) {
++            // 后台被限制拉起前台服务：兜底在进程内直接显示
++            if (fallback == null) fallback = new FloatingIsland(ctx);
++            fallback.show();
++        }
+     }
+ 
+     /** 设置变更：重建一次，立即生效。 */
+     public void refresh() {
+-        if (island != null) {
+-            island.hide();
+-            island = null;
+-        }
++        hide();
+         showIfPossible();
+     }
+ 
+     public void hide() {
+-        if (island != null) {
+-            island.hide();
+-            island = null;
++        if (fallback != null) {
++            fallback.hide();
++            fallback = null;
++        }
++        try {
++            Intent i = new Intent(ctx, FloatingService.class);
++            i.setAction(FloatingService.ACTION_STOP);
++            ctx.startService(i);
++        } catch (Throwable ignore) {
+         }
+     }
+ 
+     public boolean isShowing() {
+-        return island != null && island.isShown();
++        return (FloatingService.running && FloatingIsland.canShow(ctx))
++                || (fallback != null && fallback.isShown());
+     }
+ }
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/LogStore.java shana219new/app/src/main/java/com/shana/tan/LogStore.java
+--- shana219/app/src/main/java/com/shana/tan/LogStore.java	2026-12-24 20:11:38.000000000 +0800
++++ shana219new/app/src/main/java/com/shana/tan/LogStore.java	2026-12-25 04:40:53.830996407 +0800
+@@ -6,9 +6,10 @@
+ import android.os.Handler;
+ import android.os.Looper;
+ 
+-import java.util.ArrayDeque;
+ import java.util.ArrayList;
+ import java.util.HashMap;
++import java.util.Iterator;
++import java.util.LinkedHashMap;
+ import java.util.List;
+ import java.util.Map;
+ 
+@@ -19,7 +20,7 @@
+     public static final int ACTION_ALLOW = 1;
+ 
+     public static final class Entry {
+-        public long time;
++        public long time;          // 最近一次出现的时间
+         public int action;
+         public String proto;
+         public String ip;
+@@ -27,6 +28,8 @@
+         public String domain;
+         public String app;
+         public String reason;
++        /** 同一条连接累计出现了多少次。 */
++        public int count = 1;
+     }
+ 
+     public interface Listener {
+@@ -34,11 +37,13 @@
+     }
+ 
+     private static final Object LOCK = new Object();
+-    private static final ArrayDeque<Entry> ENTRIES = new ArrayDeque<Entry>();
++    /** 按「同一条连接」聚合：key 相同就累加 count，不新增条目；顺序按最近一次出现。 */
++    private static final LinkedHashMap<String, Entry> ENTRIES = new LinkedHashMap<String, Entry>();
+     private static final List<Listener> LISTENERS = new ArrayList<Listener>();
+     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+     private static final Map<Integer, String> UID_CACHE = new HashMap<Integer, String>();
+-    private static volatile int LIMIT = 500;
++    public static final int MAX_LIMIT = 99999;
++    private static volatile int LIMIT = MAX_LIMIT;
+     private static volatile long sBlockedCount = 0;
+     private static volatile long sAllowedCount = 0;
+     private static PackageManager sPm;
+@@ -51,9 +56,18 @@
+     }
+ 
+     public static void setLimit(int limit) {
+-        LIMIT = Math.max(50, Math.min(2000, limit));
++        LIMIT = Math.max(50, Math.min(MAX_LIMIT, limit));
+         synchronized (LOCK) {
+-            while (ENTRIES.size() > LIMIT) ENTRIES.removeFirst();
++            trimLocked();
++        }
++    }
++
++    private static void trimLocked() {
++        if (ENTRIES.size() <= LIMIT) return;
++        Iterator<Map.Entry<String, Entry>> it = ENTRIES.entrySet().iterator();
++        while (ENTRIES.size() > LIMIT && it.hasNext()) {
++            it.next();
++            it.remove();
+         }
+     }
+ 
+@@ -71,7 +85,7 @@
+ 
+     public static List<Entry> snapshot() {
+         synchronized (LOCK) {
+-            return new ArrayList<Entry>(ENTRIES);
++            return new ArrayList<Entry>(ENTRIES.values());
+         }
+     }
+ 
+@@ -100,20 +114,41 @@
+                            String domain, String app, String reason) {
+         if (blocked) sBlockedCount++;
+         else sAllowedCount++;
+-        Entry e = new Entry();
+-        e.time = System.currentTimeMillis();
+-        e.action = blocked ? ACTION_BLOCK : ACTION_ALLOW;
+-        e.proto = proto == null ? "" : proto;
+-        e.ip = ip == null ? "" : ip;
+-        e.port = port;
+-        e.domain = domain == null ? "" : domain;
+-        e.app = app == null ? "" : app;
+-        e.reason = reason == null ? "" : reason;
++        final long now = System.currentTimeMillis();
++        final String key = (blocked ? "B|" : "A|") + (proto == null ? "" : proto) + "|"
++                + (ip == null ? "" : ip) + "|" + port + "|"
++                + (domain == null ? "" : domain) + "|" + (app == null ? "" : app);
++        final String rs = reason == null ? "" : reason;
+ 
++        Entry e;
+         final List<Listener> copy;
+         synchronized (LOCK) {
+-            ENTRIES.addLast(e);
+-            while (ENTRIES.size() > LIMIT) ENTRIES.removeFirst();
++            Entry old = ENTRIES.remove(key);
++            if (old != null) {
++                // 同一条连接再次出现：不新增条目，只堆次数、刷新时间和原因
++                old.count++;
++                old.time = now;
++                old.reason = rs;
++                e = old;
++            } else {
++                e = new Entry();
++                e.time = now;
++                e.action = blocked ? ACTION_BLOCK : ACTION_ALLOW;
++                e.proto = proto == null ? "" : proto;
++                e.ip = ip == null ? "" : ip;
++                e.port = port;
++                e.domain = domain == null ? "" : domain;
++                e.app = app == null ? "" : app;
++                e.reason = rs;
++                e.count = 1;
++                while (ENTRIES.size() >= LIMIT) {
++                    Iterator<Map.Entry<String, Entry>> it = ENTRIES.entrySet().iterator();
++                    if (!it.hasNext()) break;
++                    it.next();
++                    it.remove();
++                }
++            }
++            ENTRIES.put(key, e);   // 重新插到末尾 = 最近出现排最前（界面里 reversed）
+             // 没人监听就别往主线程发消息：VPN 开着时每条放行日志都 post 一次很浪费
+             if (LISTENERS.isEmpty()) return;
+             copy = new ArrayList<Listener>(LISTENERS);
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/LogsScreen.kt shana219new/app/src/main/java/com/shana/tan/LogsScreen.kt
+--- shana219/app/src/main/java/com/shana/tan/LogsScreen.kt	2026-12-24 22:39:07.000000000 +0800
++++ shana219new/app/src/main/java/com/shana/tan/LogsScreen.kt	2026-12-26 17:33:01.779997164 +0800
+@@ -12,6 +12,7 @@
+ import androidx.compose.foundation.lazy.LazyColumn
+ import androidx.compose.foundation.lazy.items
+ import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.remember
+@@ -39,6 +40,11 @@
+ import top.yukonga.miuix.kmp.theme.MiuixTheme
+ import top.yukonga.miuix.kmp.utils.overScrollVertical
+ import top.yukonga.miuix.kmp.utils.scrollEndHaptic
++import android.content.ContentValues
++import android.os.Environment
++import android.provider.MediaStore
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.withContext
+ import java.text.SimpleDateFormat
+ import java.util.Date
+ import java.util.Locale
+@@ -52,9 +58,16 @@
+     val scrollBehavior = MiuixScrollBehavior()
+     var filter by remember { mutableStateOf(0) }
+     var refreshing by remember { mutableStateOf(false) }
+-    var rev by remember { mutableStateOf(0) }
++    // 日志是 Compose 状态：每 500ms 刷一次，清空/新日志都能立刻反映到界面
++    var all by remember { mutableStateOf(LogStore.snapshot()) }
++
++    LaunchedEffect(Unit) {
++        while (true) {
++            delay(500L)
++            all = LogStore.snapshot()
++        }
++    }
+ 
+-    val all = LogStore.snapshot()
+     val filtered = all.filter {
+         filter == 0 || (filter == 1 && it.action == LogStore.ACTION_BLOCK) || (filter == 2 && it.action == LogStore.ACTION_ALLOW)
+     }.reversed()
+@@ -77,7 +90,7 @@
+             onRefresh = {
+                 if (!refreshing) {
+                     refreshing = true
+-                    rev++
++                    all = LogStore.snapshot()
+                     scope.launch {
+                         delay(400L)
+                         refreshing = false
+@@ -117,9 +130,18 @@
+                                 color = cs.onSurface,
+                                 modifier = Modifier.weight(1f)
+                             )
++                            TextButton(text = "导出", onClick = {
++                                val list = all.filter {
++                                    filter == 0 || (filter == 1 && it.action == LogStore.ACTION_BLOCK) || (filter == 2 && it.action == LogStore.ACTION_ALLOW)
++                                }.reversed()
++                                scope.launch {
++                                    val r = withContext(Dispatchers.IO) { exportLogs(ctx, list) }
++                                    toast(ctx, r)
++                                }
++                            })
+                             TextButton(text = "清空", onClick = {
+                                 LogStore.clear()
+-                                rev++
++                                all = LogStore.snapshot()
+                             })
+                         }
+                     }
+@@ -171,7 +193,8 @@
+                 }
+ 
+                 items(filtered) { e ->
+-                    LogRow(e)
++                    // 把会变的字段单独传进去，条目被原地累加次数时也能重组
++                    LogRow(e, e.count, e.time)
+                 }
+             }
+         }
+@@ -179,7 +202,7 @@
+ }
+ 
+ @Composable
+-private fun LogRow(e: LogStore.Entry) {
++private fun LogRow(e: LogStore.Entry, count: Int, time: Long) {
+     val cs = MiuixTheme.colorScheme
+     val blocked = e.action == LogStore.ACTION_BLOCK
+     val color = if (blocked) cs.error else cs.primary
+@@ -198,8 +221,17 @@
+                 color = if (e.proto == "HTTPS") cs.primary else cs.onSurfaceVariantSummary,
+                 modifier = Modifier.padding(start = 8.dp).weight(1f)
+             )
++            if (count > 1) {
++                Text(
++                    text = "×$count",
++                    fontSize = 12.sp,
++                    fontWeight = FontWeight.Bold,
++                    color = color,
++                    modifier = Modifier.padding(end = 8.dp)
++                )
++            }
+             Text(
+-                text = timeFmt.format(Date(e.time)),
++                text = timeFmt.format(Date(time)),
+                 fontSize = 11.sp,
+                 color = cs.onSurfaceVariantSummary
+             )
+@@ -220,3 +252,41 @@
+         )
+     }
+ }
++
++
++private val fullFmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA)
++
++/** 把当前日志写成 txt 放到 下载/DSH-Go/ 下，返回给人看的结果文案。 */
++private fun exportLogs(ctx: android.content.Context, list: List<LogStore.Entry>): String {
++    try {
++        val name = "夏娜拦截-日志-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.CHINA).format(Date()) + ".txt"
++        val sb = StringBuilder()
++        sb.append("# 夏娜拦截 连接日志  导出时间 ").append(fullFmt.format(Date())).append("\n")
++        sb.append("# 共 ").append(list.size).append(" 条（同一条连接合并成一行，次数见「次数」列）\n")
++        sb.append("# 时间\t动作\t协议\t域名\t目标IP\t目标端口\t应用\t次数\t原因\n")
++        for (e in list) {
++            sb.append(fullFmt.format(Date(e.time))).append('\t')
++                .append(if (e.action == LogStore.ACTION_BLOCK) "拦截" else "放行").append('\t')
++                .append(e.proto ?: "").append('\t')
++                .append(e.domain ?: "").append('\t')
++                .append(e.ip ?: "").append('\t')
++                .append(e.port).append('\t')
++                .append(e.app ?: "").append('\t')
++                .append(e.count).append('\t')
++                .append(e.reason ?: "").append('\n')
++        }
++        val values = ContentValues().apply {
++            put(MediaStore.Downloads.DISPLAY_NAME, name)
++            put(MediaStore.Downloads.MIME_TYPE, "text/plain")
++            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/DSH-Go")
++        }
++        val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
++            ?: return "导出失败：建不了文件"
++        ctx.contentResolver.openOutputStream(uri)?.use { out ->
++            out.write(sb.toString().toByteArray(Charsets.UTF_8))
++        } ?: return "导出失败：写不进去"
++        return "已导出 " + list.size + " 条 → 下载/DSH-Go/" + name
++    } catch (t: Throwable) {
++        return "导出失败：" + (t.message ?: t.javaClass.simpleName)
++    }
++}
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/OnboardingScreen.kt shana219new/app/src/main/java/com/shana/tan/OnboardingScreen.kt
+--- shana219/app/src/main/java/com/shana/tan/OnboardingScreen.kt	2026-12-24 22:51:31.000000000 +0800
++++ shana219new/app/src/main/java/com/shana/tan/OnboardingScreen.kt	2026-12-24 23:21:52.998991988 +0800
+@@ -75,7 +75,7 @@
+         )
+         Spacer(Modifier.height(6.dp))
+         Text(
+-            text = "开始前先给一下悬浮窗权限，灵动岛悬浮窗才能显示。",
++            text = "开始前先给一下悬浮窗权限，夏娜碳悬浮窗才能显示。",
+             fontSize = 14.sp,
+             color = cs.onSurfaceVariantSummary
+         )
+@@ -86,7 +86,7 @@
+             Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+                 Row(verticalAlignment = Alignment.CenterVertically) {
+                     Text(
+-                        text = "灵动岛悬浮窗",
++                        text = "夏娜碳悬浮窗",
+                         fontSize = 15.sp,
+                         fontWeight = FontWeight.Medium,
+                         color = cs.onSurface,
+@@ -99,7 +99,7 @@
+                     )
+                 }
+                 Text(
+-                    text = "在列表里找到「夏娜拦截」，打开「显示在其他应用的上层」/「悬浮窗」。\n授权后可在「设置」里打开「灵动岛悬浮窗」开关。",
++                    text = "在列表里找到「夏娜拦截」，打开「显示在其他应用的上层」/「悬浮窗」。\n授权后可在「设置」里打开「夏娜碳悬浮窗」开关。",
+                     fontSize = 12.sp,
+                     color = cs.onSurfaceVariantSummary,
+                     modifier = Modifier.padding(top = 6.dp)
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/Prefs.java shana219new/app/src/main/java/com/shana/tan/Prefs.java
+--- shana219/app/src/main/java/com/shana/tan/Prefs.java	2026-12-24 22:50:04.000000000 +0800
++++ shana219new/app/src/main/java/com/shana/tan/Prefs.java	2026-12-25 04:41:00.638996405 +0800
+@@ -109,9 +109,9 @@
+     }
+ 
+     public int logLimit() {
+-        int v = sp.getInt("log_limit", 500);
++        int v = sp.getInt("log_limit", LogStore.MAX_LIMIT);
+         if (v < 50) v = 50;
+-        if (v > 2000) v = 2000;
++        if (v > LogStore.MAX_LIMIT) v = LogStore.MAX_LIMIT;
+         return v;
+     }
+ 
+@@ -167,4 +167,17 @@
+     public void setIslandAsked(boolean v) {
+         sp.edit().putBoolean("island_asked", v).apply();
+     }
++
++    /** 夏娜碳悬浮窗的位置（屏幕像素）。没存过返回 Integer.MIN_VALUE。 */
++    public int islandX() {
++        return sp.getInt("island_x", Integer.MIN_VALUE);
++    }
++
++    public int islandY() {
++        return sp.getInt("island_y", Integer.MIN_VALUE);
++    }
++
++    public void setIslandPos(int x, int y) {
++        sp.edit().putInt("island_x", x).putInt("island_y", y).apply();
++    }
+ }
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/RuleManager.java shana219new/app/src/main/java/com/shana/tan/RuleManager.java
+--- shana219/app/src/main/java/com/shana/tan/RuleManager.java	2026-12-24 20:11:38.000000000 +0800
++++ shana219new/app/src/main/java/com/shana/tan/RuleManager.java	2026-12-26 21:15:04.040997593 +0800
+@@ -6,19 +6,12 @@
+ import java.util.Date;
+ import java.util.Locale;
+ 
+-/** 规则的持有者：加载、保存、匹配。 */
++/**
++ * 规则的持有者：加载、保存。
++ * 规则的实际使用在 VpnEngine 里：域名按 hosts 表查（HostsRules），IP/端口 按 IpPortRules（IP 列表 / 端口列表）查；这里只管文本存取。
++ */
+ public final class RuleManager {
+ 
+-    public static final class Decision {
+-        public final boolean block;
+-        public final String reason;
+-
+-        Decision(boolean block, String reason) {
+-            this.block = block;
+-            this.reason = reason;
+-        }
+-    }
+-
+     public interface Listener {
+         void onRulesChanged();
+     }
+@@ -72,7 +65,6 @@
+             if (pick == null && !all.isEmpty()) pick = all.get(0);
+             if (pick != null) {
+                 pick.fetchedAt = prefs.getLastSync();
+-                pick.compile();          // 规则是热路径数据，先建好索引再发布
+                 rules = pick;
+             }
+         }
+@@ -82,7 +74,6 @@
+     public void apply(RuleSet rs) {
+         if (rs == null) rs = new RuleSet();
+         rs.fetchedAt = System.currentTimeMillis();
+-        rs.compile();
+         rules = rs;
+         prefs.setRuleRaw(rs.raw);
+         prefs.setRuleName(rs.name);
+@@ -100,40 +91,4 @@
+         if (t <= 0) return "未同步";
+         return new SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(new Date(t));
+     }
+-
+-    // 判定结果是不可变的，热路径上直接复用，别每个包 new 一个
+-    private static final Decision D_ALLOW = new Decision(false, "未命中规则");
+-    private static final Decision D_IP = new Decision(true, "命中 IP 规则");
+-    private static final Decision D_PORT = new Decision(true, "命中端口规则");
+-    private static final Decision D_DOMAIN = new Decision(true, "命中域名规则");
+-    private static final Decision D_WL_HIT = new Decision(false, "命中白名单");
+-    private static final Decision D_WL_MISS = new Decision(true, "未命中白名单");
+-
+-    /**
+-     * 匹配规则。domain 可为 null（还没拿到域名时只看 IP / 端口）。
+-     */
+-    public Decision evaluate(byte[] dstIp, int dstPort, String domain) {
+-        RuleSet rs = rules;
+-        boolean ipHit = rs.matchesIp(dstIp);
+-        boolean portHit = rs.matchesPort(dstPort);
+-        boolean domainHit = domain != null && rs.matchesDomain(domain);
+-
+-        if (prefs.whitelistMode()) {
+-            boolean any = ipHit || portHit || domainHit;
+-            return any ? D_WL_HIT : D_WL_MISS;
+-        }
+-        if (ipHit) return D_IP;
+-        if (portHit) return D_PORT;
+-        if (domainHit) return D_DOMAIN;
+-        return D_ALLOW;
+-    }
+-
+-    /** 只按 IP / 端口判定（SYN 阶段域名还未知时用）。 */
+-    public Decision evaluateWithoutDomain(byte[] dstIp, int dstPort) {
+-        if (prefs.whitelistMode()) return evaluate(dstIp, dstPort, null);
+-        RuleSet rs = rules;
+-        if (rs.matchesIp(dstIp)) return D_IP;
+-        if (rs.matchesPort(dstPort)) return D_PORT;
+-        return D_ALLOW;
+-    }
+ }
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/RuleParser.java shana219new/app/src/main/java/com/shana/tan/RuleParser.java
+--- shana219/app/src/main/java/com/shana/tan/RuleParser.java	2026-12-24 20:11:38.000000000 +0800
++++ shana219new/app/src/main/java/com/shana/tan/RuleParser.java	2026-12-27 02:57:18.284999946 +0800
+@@ -1,64 +1,61 @@
+ package com.shana.tan;
+ 
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.HashSet;
++import java.util.List;
+ import java.util.Locale;
++import java.util.Set;
+ import java.util.regex.Matcher;
+ import java.util.regex.Pattern;
+ 
+ /**
+- * 解析云端下发的规则文本。
++ * 解析云端下发的规则文本。域名规则跟 Virtual Hosts 一个写法（hosts 文件）：
+  *
+- * 格式示例：
+- *   name:夏娜拦截
+- *   type:和平精英
+- *   update:1970.01.01
+- *   notice:hello world!
+- *   ip:
+- *   120.221.165.126#每隔一行一个
+- *   36.155.202.119
+- *   port:
+- *   17500#每隔一行一个
+- *   8013
+- *   domain:
+- *   down.anticheatexpert.com
++ *   # 注释
++ *   0.0.0.0 example.com
++ *   0.0.0.0 .cg.qq.com        # 带点前缀：自己 + 所有子域名
++ *   127.0.0.1 a.b.com
++ *   ::1      v6.example.com
+  *
+- * 标量键：name / type / update / notice
+- * 列表键：ip(s) / port(s) / domain(s) / host(s)
+- * 行内 # 之后的文字当注释丢弃；列表项也支持逗号、空格、分号分隔。
++ * 也兼容原来的元信息行（name / type / update / notice / remark / desc），
++ * 以及旧的 domain: 段（按 0.0.0.0 拦掉处理）；旧的 ip: / port: 段已不再支持，直接忽略。
+  */
+ public final class RuleParser {
+ 
+     private static final Pattern KEY = Pattern.compile(
+             "^([A-Za-z_][A-Za-z0-9_-]{0,15})\\s*[:：]\\s*(.*)$");
+ 
+-    private static final java.util.Set<String> SCALARS = new java.util.HashSet<String>(
+-            java.util.Arrays.asList("name", "type", "update", "notice", "remark", "desc"));
+-    private static final java.util.Set<String> IPS = new java.util.HashSet<String>(
+-            java.util.Arrays.asList("ip", "ips", "ipv4", "ipv6"));
+-    private static final java.util.Set<String> PORTS = new java.util.HashSet<String>(
+-            java.util.Arrays.asList("port", "ports"));
+-    private static final java.util.Set<String> DOMAINS = new java.util.HashSet<String>(
+-            java.util.Arrays.asList("domain", "domains", "host", "hosts", "url"));
++    private static final Set<String> SCALARS = new HashSet<String>(
++            Arrays.asList("name", "type", "update", "notice", "remark", "desc"));
++    private static final Set<String> DOMAIN_KEYS = new HashSet<String>(
++            Arrays.asList("domain", "domains", "host", "hosts", "url"));
++    private static final Set<String> IPPORT_KEYS = new HashSet<String>(
++            Arrays.asList("ip", "ips", "ipv4", "ipv6", "iprule", "iprules", "ipport", "ipports", "ip_port"));
++    private static final Set<String> PORT_KEYS = new HashSet<String>(
++            Arrays.asList("port", "ports"));
+ 
+     private RuleParser() {
+     }
+ 
+     /** 解析成单条规则（多条时取第一条）。 */
+     public static RuleSet parse(String text) {
+-        java.util.List<RuleSet> all = parseAll(text);
++        List<RuleSet> all = parseAll(text);
+         return all.isEmpty() ? new RuleSet() : all.get(0);
+     }
+ 
+     /**
+-     * 解析云端笔记里的多款规则：遇到新的 name: 就切成下一条。
+-     * 每条规则的 raw 保存自己那一段原文。
++     * 解析多款规则：遇到新的 name: 就切成下一条；纯 hosts 文本则整段算一条。
+      */
+-    public static java.util.List<RuleSet> parseAll(String text) {
+-        java.util.List<RuleSet> out = new java.util.ArrayList<RuleSet>();
++    public static List<RuleSet> parseAll(String text) {
++        List<RuleSet> out = new ArrayList<RuleSet>();
+         if (text == null) return out;
+         RuleSet cur = new RuleSet();
+         StringBuilder rawBuf = new StringBuilder();
+         boolean hasContent = false;
+-        String curKey = null;
++        boolean inDomainBlock = false;
++        boolean inIpPortBlock = false;
++        boolean inPortBlock = false;
+ 
+         for (String line0 : text.split("\\r?\\n")) {
+             String line = line0.replace('\u00a0', ' ').replace('\u3000', ' ').trim();
+@@ -74,14 +71,43 @@
+                     cur = new RuleSet();
+                     rawBuf.setLength(0);
+                     hasContent = false;
+-                    curKey = null;
+                 }
+-                curKey = k;
+-                addValue(cur, k, m.group(2));
++                inDomainBlock = DOMAIN_KEYS.contains(k);
++                inPortBlock = PORT_KEYS.contains(k);
++                inIpPortBlock = IPPORT_KEYS.contains(k) || inPortBlock;
++                if (SCALARS.contains(k)) {
++                    setScalar(cur, k, stripComment(m.group(2)).trim());
++                } else if (inDomainBlock) {
++                    addDomainLine(cur, m.group(2));
++                } else if (inIpPortBlock) {
++                    addIpPort(cur, k, m.group(2));
++                }
++                hasContent = true;
++                rawBuf.append(line).append('\n');
++            } else if (inIpPortBlock) {
++                addIpPortLine(cur, line, inPortBlock);
++                hasContent = true;
++                rawBuf.append(line).append('\n');
++            } else if (inDomainBlock) {
++                // domain: 段里也可能直接写 hosts 行（127.0.0.1 xxx.com），这种按 hosts 行处理并退出该段
++                if (looksLikeOnlyIps(line)) {
++                    addIpPortLine(cur, line, false);
++                } else if (looksLikeHostsLine(line)) {
++                    cur.hosts.parseLine(line);
++                    inDomainBlock = false;
++                } else {
++                    addDomainLine(cur, line);
++                }
++                hasContent = true;
++                rawBuf.append(line).append('\n');
++            } else if (looksLikeOnlyIps(line)) {
++                // 只有 IP（或 IP:端口）的行 → IP/端口 规则
++                addIpPortLine(cur, line, false);
+                 hasContent = true;
+                 rawBuf.append(line).append('\n');
+-            } else if (curKey != null) {
+-                addValue(cur, curKey, line);
++            } else {
++                // hosts 行
++                cur.hosts.parseLine(line);
+                 hasContent = true;
+                 rawBuf.append(line).append('\n');
+             }
+@@ -95,43 +121,129 @@
+ 
+     private static boolean isKnownKey(String key) {
+         String k = key.toLowerCase(Locale.US);
+-        return SCALARS.contains(k) || IPS.contains(k) || PORTS.contains(k) || DOMAINS.contains(k);
++        return SCALARS.contains(k) || DOMAIN_KEYS.contains(k)
++                || IPPORT_KEYS.contains(k) || PORT_KEYS.contains(k);
+     }
+ 
+-    private static void addValue(RuleSet rs, String key, String rawVal) {
++    /** ip: 段 → IP 规则（单地址或 CIDR）；port: 段 → 端口规则（单端口或 lo-hi）。 */
++    private static void addIpPort(RuleSet rs, String key, String rawVal) {
+         String val = stripComment(rawVal).trim();
+         if (val.length() == 0) return;
++        boolean isPort = PORT_KEYS.contains(key.toLowerCase(Locale.US));
++        if (isPort) val = val.replaceAll("\\s*-\\s*", "-");
++        for (String tok : val.split("[,;，；\\s]+")) {
++            if (tok.length() == 0) continue;
++            if (isPort || allDigits(tok)) rs.ipPort.addPort(tok);
++            else rs.ipPort.addIp(tok);
++        }
++    }
+ 
+-        if (SCALARS.contains(key)) {
+-            if ("name".equals(key) && rs.name.length() == 0) rs.name = val;
+-            else if ("type".equals(key) && rs.type.length() == 0) rs.type = val;
+-            else if ("update".equals(key) && rs.update.length() == 0) rs.update = val;
+-            else if ("notice".equals(key) && rs.notice.length() == 0) rs.notice = val;
+-            else if ("remark".equals(key) || "desc".equals(key)) {
+-                if (rs.notice.length() == 0) rs.notice = val;
++    private static void addIpPortLine(RuleSet rs, String line, boolean isPort) {
++        String l = stripComment(line).trim();
++        if (l.length() == 0) return;
++        if (isPort) l = l.replaceAll("\\s*-\\s*", "-");
++        for (String tok : l.split("[,;，；\\s]+")) {
++            if (tok.length() == 0) continue;
++            if (isPort || allDigits(tok)) rs.ipPort.addPort(tok);
++            else rs.ipPort.addIp(tok);
++        }
++    }
++
++    /** 这一行是不是只有 IP（或 IP:端口）、没有域名 —— 那就当 IP/端口 规则，而不是 hosts 行。 */
++    private static boolean looksLikeOnlyIps(String line) {
++        String t = line == null ? "" : line.trim();
++        if (t.length() == 0) return false;
++        if (t.startsWith("#") || t.startsWith("//")) return false;
++        int n = 0;
++        for (String tok : t.split("[,;，；\\s]+")) {
++            if (tok.length() == 0) continue;
++            String s = tok;
++            int c = s.lastIndexOf(':');
++            if (c > 0 && s.indexOf(':') == c) {
++                String port = s.substring(c + 1);
++                boolean num = port.length() > 0 && port.length() <= 5;
++                for (int i = 0; num && i < port.length(); i++) {
++                    if (port.charAt(i) < '0' || port.charAt(i) > '9') num = false;
++                }
++                if (num) s = s.substring(0, c);
+             }
+-            return;
++            if (!isIpToken(s)) return false;
++            n++;
++        }
++        return n > 0;
++    }
++
++    private static boolean allDigits(String s) {
++        if (s == null || s.length() == 0) return false;
++        for (int i = 0; i < s.length(); i++) {
++            char c = s.charAt(i);
++            if (c < '0' || c > '9') return false;
++        }
++        return true;
++    }
++
++    private static void setScalar(RuleSet rs, String k, String val) {
++        if (val.length() == 0) return;
++        if ("name".equals(k) && rs.name.length() == 0) rs.name = val;
++        else if ("type".equals(k) && rs.type.length() == 0) rs.type = val;
++        else if ("update".equals(k) && rs.update.length() == 0) rs.update = val;
++        else if ("notice".equals(k) && rs.notice.length() == 0) rs.notice = val;
++        else if ("remark".equals(k) || "desc".equals(k)) {
++            if (rs.notice.length() == 0) rs.notice = val;
+         }
++    }
+ 
+-        String[] parts = val.split("[,;，；\\s]+");
+-        for (String p0 : parts) {
++    /** 旧的 domain: 段 → 按 0.0.0.0 写进 hosts 表（拦掉这些域名）。 */
++    private static void addDomainLine(RuleSet rs, String raw) {
++        String val = stripComment(raw).trim();
++        if (val.length() == 0) return;
++        for (String p0 : val.split("[,;，；\\s]+")) {
+             String p = p0.trim();
+             if (p.length() == 0) continue;
+-            if (IPS.contains(key)) {
+-                RuleSet.IpRule r = RuleSet.parseIpRule(p);
+-                if (r != null) rs.ipRules.add(r);
+-            } else if (PORTS.contains(key)) {
+-                RuleSet.PortRule r = RuleSet.parsePortRule(p);
+-                if (r != null) rs.portRules.add(r);
+-            } else if (DOMAINS.contains(key)) {
+-                String d = p.toLowerCase(Locale.US).replaceFirst("^https?://", "");
+-                int s = d.indexOf('/');
+-                if (s > 0) d = d.substring(0, s);
+-                int at = d.indexOf('@');
+-                if (at >= 0) d = d.substring(at + 1);
+-                if (d.length() > 0) rs.domainRules.add(d);
++            if (isIpToken(p)) continue;               // hosts 行开头的 IP 不能当域名
++            String d = p.toLowerCase(Locale.US).replaceFirst("^https?://", "");
++            int s = d.indexOf('/');
++            if (s > 0) d = d.substring(0, s);
++            int at = d.indexOf('@');
++            if (at >= 0) d = d.substring(at + 1);
++            if (d.length() > 0) rs.hosts.parseLine("0.0.0.0 " + d);
++        }
++    }
++
++    /** 这一行像不像 hosts 行：第一段是 IP、后面还有域名。 */
++    private static boolean looksLikeHostsLine(String line) {
++        String t = line == null ? "" : line.trim();
++        if (t.length() == 0 || t.startsWith("#") || t.startsWith("//")) return false;
++        String[] p = t.split("\\s+");
++        return p.length >= 2 && isIpToken(p[0]);
++    }
++
++    private static boolean isIpToken(String s) {
++        if (s == null || s.length() == 0) return false;
++        if (s.indexOf(':') >= 0) {
++            for (int i = 0; i < s.length(); i++) {
++                char c = s.charAt(i);
++                boolean ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
++                        || (c >= 'A' && c <= 'F') || c == ':' || c == '.';
++                if (!ok) return false;
++            }
++            return true;
++        }
++        int dots = 0;
++        int num = 0;
++        for (int i = 0; i < s.length(); i++) {
++            char c = s.charAt(i);
++            if (c >= '0' && c <= '9') {
++                num = num * 10 + (c - '0');
++                if (num > 255) return false;
++            } else if (c == '.') {
++                dots++;
++                num = 0;
++            } else {
++                return false;
+             }
+         }
++        return dots == 3;
+     }
+ 
+     private static String stripComment(String s) {
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/RuleSet.java shana219new/app/src/main/java/com/shana/tan/RuleSet.java
+--- shana219/app/src/main/java/com/shana/tan/RuleSet.java	2026-12-24 20:11:38.000000000 +0800
++++ shana219new/app/src/main/java/com/shana/tan/RuleSet.java	2026-12-26 21:15:04.040997593 +0800
+@@ -1,22 +1,8 @@
+ package com.shana.tan;
+ 
+-import java.net.InetAddress;
+-import java.util.ArrayList;
+-import java.util.HashMap;
+-import java.util.HashSet;
+-import java.util.List;
+-import java.util.Locale;
+-
+ /**
+- * 一份拦截规则。
+- * 支持按 IP（含 CIDR）、端口（含范围）、域名（含通配前缀）匹配。
+- *
+- * 规则是每包都要查的热路径数据，所以不再「每次匹配扫一遍整张表」：
+- *  - 域名：拆成后缀集合，查询时按 label 逐级查哈希表（O(标签数)）；
+- *  - IPv4：按前缀长度分组，掩码后直接查整型哈希集合；
+- *  - IPv6：预先把掩码和值拆成 long，比较时只做 64 位与；
+- *  - 端口：65536 位位图，O(1)。
+- * 旧实现每次匹配都要对所有域名规则逐个 trim + toLowerCase，几万条规则时单次就是几百微秒。
++ * 一份规则：元数据 + Virtual Hosts 同款的 hosts 表（见 HostsRules）。
++ * 原来的 ip / port / domain 三段式规则已经不用了，域名处理改由 DNS 引擎按 hosts 表来做。
+  */
+ public class RuleSet {
+ 
+@@ -27,309 +13,26 @@
+     public String raw = "";
+     public long fetchedAt = 0L;
+ 
+-    public final List<IpRule> ipRules = new ArrayList<IpRule>();
+-    public final List<PortRule> portRules = new ArrayList<PortRule>();
+-    public final List<String> domainRules = new ArrayList<String>();
++    /** hosts 规则表：主机名 → IP。 */
++    public final HostsRules hosts = new HostsRules();
+ 
+-    /** 预编译后的匹配索引，打包进规则后建一次。 */
+-    private volatile Index index;
++    /** IP / 端口 规则（自家方案：IP 单地址/CIDR，端口单端口/区间）。 */
++    public final IpPortRules ipPort = new IpPortRules();
+ 
+     public int ruleCount() {
+-        return ipRules.size() + portRules.size() + domainRules.size();
++        return hosts.size() + ipPort.size();
+     }
+ 
+     public boolean isEmpty() {
+-        return ruleCount() == 0;
++        return hosts.size() == 0 && ipPort.size() == 0;
+     }
+ 
+     public String countText() {
+-        return "IP " + ipRules.size() + " · 端口 " + portRules.size() + " · 域名 " + domainRules.size();
+-    }
+-
+-    /** IP 规则：单地址或 CIDR。 */
+-    public static final class IpRule {
+-        public final byte[] net;
+-        public final int prefix;
+-        public final String text;
+-
+-        public IpRule(byte[] net, int prefix, String text) {
+-            this.net = net;
+-            this.prefix = prefix;
+-            this.text = text;
+-        }
+-    }
+-
+-    /** 端口规则：单端口或 lo-hi 范围。 */
+-    public static final class PortRule {
+-        public final int lo;
+-        public final int hi;
+-        public final String text;
+-
+-        public PortRule(int lo, int hi, String text) {
+-            this.lo = lo;
+-            this.hi = hi;
+-            this.text = text;
+-        }
+-    }
+-
+-    // ------------------------------------------------------------ 匹配
+-
+-    public boolean matchesIp(byte[] addr) {
+-        if (addr == null || ipRules.isEmpty()) return false;
+-        Index ix = index();
+-        int len = addr.length;
+-        if (len == 4) return ix.matchV4(u32(addr, 0));
+-        if (len != 16) return false;
+-        if (isV4Mapped(addr)) return ix.matchV4(u32(addr, 12));
+-        long hi = u64(addr, 0);
+-        long lo = u64(addr, 8);
+-        long[][] v6 = ix.v6;
+-        for (int i = 0; i < v6.length; i++) {
+-            long[] r = v6[i];
+-            if ((hi & r[2]) == r[0] && (lo & r[3]) == r[1]) return true;
+-        }
+-        return false;
+-    }
+-
+-    public boolean matchesPort(int port) {
+-        if (portRules.isEmpty() || port <= 0 || port > 65535) return false;
+-        long[] bits = index().portBits;
+-        return bits != null && (bits[port >>> 6] & (1L << (port & 63))) != 0L;
+-    }
+-
+-    public boolean matchesDomain(String host) {
+-        if (host == null || domainRules.isEmpty()) return false;
+-        Index ix = index();
+-        if (ix.domains.isEmpty()) return false;
+-        String h = host.trim().toLowerCase(Locale.US);
+-        if (h.endsWith(".")) h = h.substring(0, h.length() - 1);
+-        if (h.length() == 0) return false;
+-        if (ix.domains.contains(h)) return true;
+-        // 逐级去掉最左边一个标签：a.b.example.com → b.example.com → example.com
+-        int dot = h.indexOf('.');
+-        while (dot >= 0 && dot + 1 < h.length()) {
+-            if (ix.domains.contains(h.substring(dot + 1))) return true;
+-            dot = h.indexOf('.', dot + 1);
+-        }
+-        return false;
+-    }
+-
+-    // ------------------------------------------------------------ 索引
+-
+-    private Index index() {
+-        Index ix = index;
+-        if (ix != null) return ix;
+-        synchronized (this) {
+-            ix = index;
+-            if (ix == null) {
+-                compile();
+-                ix = index;
+-            }
+-        }
+-        return ix;
+-    }
+-
+-    /** 建索引。规则列表不再改动后调用；重复调用会重建。 */
+-    public synchronized void compile() {
+-        Index ix = new Index();
+-
+-        for (String d : domainRules) {
+-            String r = normalizeDomainRule(d);
+-            if (r != null) ix.domains.add(r);
+-        }
+-
+-        if (!portRules.isEmpty()) {
+-            long[] bits = new long[1024];
+-            for (PortRule r : portRules) {
+-                int lo = Math.max(1, r.lo);
+-                int hi = Math.min(65535, r.hi);
+-                for (int p = lo; p <= hi; p++) bits[p >>> 6] |= 1L << (p & 63);
+-            }
+-            ix.portBits = bits;
+-        }
+-
+-        HashMap<Integer, ArrayList<Integer>> v4 = new HashMap<Integer, ArrayList<Integer>>();
+-        ArrayList<long[]> v6 = new ArrayList<long[]>();
+-        for (IpRule r : ipRules) {
+-            if (r.prefix <= 0 || r.net == null) continue;
+-            byte[] net = normalize(r.net);
+-            if (net.length == 4) {
+-                int p = Math.min(r.prefix, 32);
+-                int mask = p >= 32 ? 0xFFFFFFFF : (0xFFFFFFFF << (32 - p));
+-                int masked = u32(net, 0) & mask;
+-                ArrayList<Integer> list = v4.get(Integer.valueOf(p));
+-                if (list == null) {
+-                    list = new ArrayList<Integer>();
+-                    v4.put(Integer.valueOf(p), list);
+-                }
+-                list.add(Integer.valueOf(masked));
+-            } else if (net.length == 16) {
+-                int p = Math.min(r.prefix, 128);
+-                long mh = hiMask(p);
+-                long ml = loMask(p);
+-                v6.add(new long[]{u64(net, 0) & mh, u64(net, 8) & ml, mh, ml});
+-            }
+-        }
+-        int n = v4.size();
+-        ix.v4Lens = new int[n];
+-        ix.v4Masks = new int[n];
+-        ix.v4Sets = new IntSet[n];
+-        int i = 0;
+-        for (HashMap.Entry<Integer, ArrayList<Integer>> e : v4.entrySet()) {
+-            int p = e.getKey().intValue();
+-            ArrayList<Integer> list = e.getValue();
+-            IntSet set = new IntSet(list.size());
+-            for (int k = 0; k < list.size(); k++) set.add(list.get(k).intValue());
+-            ix.v4Lens[i] = p;
+-            ix.v4Masks[i] = p >= 32 ? 0xFFFFFFFF : (0xFFFFFFFF << (32 - p));
+-            ix.v4Sets[i] = set;
+-            i++;
+-        }
+-        ix.v6 = v6.toArray(new long[v6.size()][]);
+-        index = ix;
+-    }
+-
+-    private static final class Index {
+-        final HashSet<String> domains = new HashSet<String>();
+-        int[] v4Lens = new int[0];
+-        int[] v4Masks = new int[0];
+-        IntSet[] v4Sets = new IntSet[0];
+-        long[][] v6 = new long[0][];
+-        long[] portBits;
+-
+-        boolean matchV4(int a) {
+-            for (int i = 0; i < v4Sets.length; i++) {
+-                if (v4Sets[i].contains(a & v4Masks[i])) return true;
+-            }
+-            return false;
+-        }
+-    }
+-
+-    /** 开放寻址的整型集合：匹配时不装箱、不产生垃圾。 */
+-    private static final class IntSet {
+-        private final int[] keys;
+-        private final boolean[] used;
+-        private final int mask;
+-
+-        IntSet(int cap) {
+-            int n = 4;
+-            while (n < cap * 2) n <<= 1;
+-            keys = new int[n];
+-            used = new boolean[n];
+-            mask = n - 1;
+-        }
+-
+-        void add(int v) {
+-            int i = mix(v) & mask;
+-            while (used[i] && keys[i] != v) i = (i + 1) & mask;
+-            used[i] = true;
+-            keys[i] = v;
+-        }
+-
+-        boolean contains(int v) {
+-            int i = mix(v) & mask;
+-            while (used[i]) {
+-                if (keys[i] == v) return true;
+-                i = (i + 1) & mask;
+-            }
+-            return false;
+-        }
+-
+-        private static int mix(int h) {
+-            h ^= (h >>> 16);
+-            h *= 0x7feb352d;
+-            h ^= (h >>> 15);
+-            h *= 0x846ca68b;
+-            h ^= (h >>> 16);
+-            return h;
+-        }
+-    }
+-
+-    /** 规则里的域名归一化：去掉 *./ 前缀，转小写。空串返回 null。 */
+-    private static String normalizeDomainRule(String d) {
+-        if (d == null) return null;
+-        String r = d.trim().toLowerCase(Locale.US);
+-        if (r.startsWith("*.")) r = r.substring(2);
+-        if (r.startsWith(".")) r = r.substring(1);
+-        if (r.endsWith(".")) r = r.substring(0, r.length() - 1);
+-        return r.length() == 0 ? null : r;
+-    }
+-
+-    private static long hiMask(int p) {
+-        if (p >= 64) return -1L;
+-        if (p <= 0) return 0L;
+-        return -1L << (64 - p);
+-    }
+-
+-    private static long loMask(int p) {
+-        if (p <= 64) return 0L;
+-        if (p >= 128) return -1L;
+-        return -1L << (128 - p);
+-    }
+-
+-    private static int u32(byte[] b, int i) {
+-        return ((b[i] & 0xFF) << 24) | ((b[i + 1] & 0xFF) << 16)
+-                | ((b[i + 2] & 0xFF) << 8) | (b[i + 3] & 0xFF);
+-    }
+-
+-    private static long u64(byte[] b, int i) {
+-        long v = 0;
+-        for (int k = 0; k < 8; k++) v = (v << 8) | (b[i + k] & 0xFFL);
+-        return v;
+-    }
+-
+-    /** ::ffff:1.2.3.4 这类 v4 映射地址还原成 4 字节。 */
+-    public static byte[] normalize(byte[] addr) {
+-        if (addr != null && addr.length == 16 && isV4Mapped(addr)) {
+-            return new byte[]{addr[12], addr[13], addr[14], addr[15]};
+-        }
+-        return addr;
+-    }
+-
+-    private static boolean isV4Mapped(byte[] a) {
+-        for (int i = 0; i < 10; i++) if (a[i] != 0) return false;
+-        return a[10] == (byte) 0xFF && a[11] == (byte) 0xFF;
+-    }
+-
+-    public static IpRule parseIpRule(String text) {
+-        try {
+-            String t = text.trim();
+-            if (t.length() == 0) return null;
+-            int slash = t.indexOf('/');
+-            String addr = slash >= 0 ? t.substring(0, slash) : t;
+-            byte[] net = InetAddress.getByName(addr).getAddress();
+-            int prefix = slash >= 0 ? Integer.parseInt(t.substring(slash + 1).trim())
+-                    : net.length * 8;
+-            if (prefix < 0 || prefix > net.length * 8) prefix = net.length * 8;
+-            return new IpRule(net, prefix, t);
+-        } catch (Exception e) {
+-            return null;
+-        }
+-    }
+-
+-    public static PortRule parsePortRule(String text) {
+-        try {
+-            String t = text.trim();
+-            if (t.length() == 0) return null;
+-            int dash = t.indexOf('-');
+-            if (dash > 0) {
+-                int lo = Integer.parseInt(t.substring(0, dash).trim());
+-                int hi = Integer.parseInt(t.substring(dash + 1).trim());
+-                if (lo > hi) { int tmp = lo; lo = hi; hi = tmp; }
+-                return new PortRule(lo, hi, t);
+-            }
+-            int p = Integer.parseInt(t);
+-            if (p < 0 || p > 65535) return null;
+-            return new PortRule(p, p, t);
+-        } catch (Exception e) {
+-            return null;
+-        }
++        return "IP " + ipPort.ipCount() + " · 端口 " + ipPort.portCount() + " · 域名 " + hosts.size();
+     }
+ 
+     @Override
+     public String toString() {
+-        return "RuleSet{" + name + ", ips=" + ipRules.size()
+-                + ", ports=" + portRules.size()
+-                + ", domains=" + domainRules.size() + "}";
++        return "RuleSet{" + name + ", hosts=" + hosts.size() + "}";
+     }
+ }
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/SettingsScreen.kt shana219new/app/src/main/java/com/shana/tan/SettingsScreen.kt
+--- shana219/app/src/main/java/com/shana/tan/SettingsScreen.kt	2026-12-24 22:50:11.000000000 +0800
++++ shana219new/app/src/main/java/com/shana/tan/SettingsScreen.kt	2026-12-26 21:15:04.040997593 +0800
+@@ -61,7 +61,7 @@
+             IslandManager.get(ctx).showIfPossible()
+         } else {
+             islandOn = prefs.islandEnabled()
+-            toast(ctx, "没有悬浮窗权限，灵动岛开不了")
++            toast(ctx, "没有悬浮窗权限，夏娜碳放不出来")
+         }
+     }
+ 
+@@ -103,7 +103,7 @@
+                     )
+                     SwitchPreference(
+                         title = "白名单模式",
+-                        summary = "只放行命中规则的目标（按 IP / 端口判定），其余全部拦截",
++                        summary = "只放行命中规则的（域名 hosts 行 / ip: 列表 / port: 列表），其余的域名回 NXDOMAIN、其余的连接直接拦；黑名单模式反过来，命中的才拦",
+                         checked = whitelist,
+                         onCheckedChange = {
+                             whitelist = it
+@@ -125,11 +125,11 @@
+             item {
+                 Card(modifier = Modifier.fillMaxWidth()) {
+                     SwitchPreference(
+-                        title = "灵动岛悬浮窗",
++                        title = "夏娜碳悬浮窗",
+                         summary = when {
+-                            islandOn && overlayOn -> "已开启，进入应用后常驻显示"
++                            islandOn && overlayOn -> "已开启：当前台保活（通知栏有常驻通知），可拖动、贴边探头、长按出三个泡泡球"
+                             islandOn -> "缺少悬浮窗权限，点开关去授权"
+-                            else -> "开启后在屏幕顶部显示灵动岛（需要悬浮窗权限）"
++                            else -> "开启后夏娜碳挂在屏幕上当应用前台，后台主页保活（拦截越频繁，她越精神）"
+                         },
+                         checked = islandOn,
+                         onCheckedChange = { want ->
+@@ -167,7 +167,7 @@
+                     )
+                     ArrowPreference(
+                         title = "关于",
+-                        summary = "夏娜拦截通过 Android VpnService 建立本地 VPN，对选中应用的流量做拦截与放行，规则由云端加密下发。数据只留在本机。"
++                        summary = "夏娜拦截用 Android VpnService 全流量接管：新建连接按 ip: 列表（支持 CIDR）和 port: 列表（支持 10000-10500 区间）判，域名按 hosts 规则（Virtual Hosts 写法）判。规则由云端加密下发，数据只留在本机。"
+                     )
+                 }
+             }
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/ShanaApp.kt shana219new/app/src/main/java/com/shana/tan/ShanaApp.kt
+--- shana219/app/src/main/java/com/shana/tan/ShanaApp.kt	2026-12-24 22:50:11.000000000 +0800
++++ shana219new/app/src/main/java/com/shana/tan/ShanaApp.kt	2026-12-25 00:08:53.718990912 +0800
+@@ -56,6 +56,16 @@
+     Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+ }
+ 
++/** 夏娜碳状态（Compose 可观察）：主循环每秒刷一次，主页文字跟着变。 */
++object MoodState {
++    var level by mutableIntStateOf(ShanaMood.SLEEP)
++        private set
++
++    fun refresh() {
++        level = ShanaMood.level()
++    }
++}
++
+ private val TAB_LABELS = listOf("主页", "应用", "日志", "设置")
+ 
+ @Composable
+@@ -77,8 +87,10 @@
+     var tick by remember { mutableIntStateOf(0) }
+ 
+     LaunchedEffect(Unit) {
++        MoodState.refresh()
+         while (true) {
+             delay(1000L)
++            MoodState.refresh()
+             tick++
+         }
+     }
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/ShanaMood.java shana219new/app/src/main/java/com/shana/tan/ShanaMood.java
+--- shana219/app/src/main/java/com/shana/tan/ShanaMood.java	1970-01-01 08:00:00.000000000 +0800
++++ shana219new/app/src/main/java/com/shana/tan/ShanaMood.java	2026-12-24 23:21:08.394992005 +0800
+@@ -0,0 +1,90 @@
++package com.shana.tan;
++
++import java.util.ArrayDeque;
++
++/**
++ * 夏娜碳的心情：看最近 10 秒拦了多少次决定。
++ *
++ *   SLEEP  睡觉   —— 没拦截，或者 VPN 没开
++ *   IDLE   待机   —— 偶尔拦一下（1~2 次）
++ *   ALERT  警觉   —— 拦得勤了（3~8 次）
++ *   BLAZE  爆燃   —— 拦得很猛（>8 次）
++ *
++ * 只读 LogStore 的计数，不再多挂监听器，抓包热路径不受影响。
++ */
++public final class ShanaMood {
++
++    public static final int SLEEP = 0;
++    public static final int IDLE = 1;
++    public static final int ALERT = 2;
++    public static final int BLAZE = 3;
++
++    private static final long WINDOW_MS = 10000L;
++    private static final long SAMPLE_MS = 250L;
++
++    private static final ArrayDeque<Long> HITS = new ArrayDeque<Long>();
++    private static long lastSample;
++    private static long lastCount;
++    private static volatile int level = SLEEP;
++
++    private ShanaMood() {
++    }
++
++    /** 随时可调（主线程每秒来一次就够），250ms 内重复调用直接返回缓存。 */
++    public static synchronized int level() {
++        long now = System.currentTimeMillis();
++        if (now - lastSample < SAMPLE_MS) return level;
++        lastSample = now;
++
++        long count = LogStore.blockedCount();
++        long delta = count - lastCount;
++        lastCount = count;
++
++        boolean on = ShanaVpnService.running;
++        if (!on) {
++            HITS.clear();
++            level = SLEEP;
++            return level;
++        }
++        if (delta > 0) {
++            int n = (int) Math.min(delta, 64);
++            for (int i = 0; i < n; i++) HITS.addLast(Long.valueOf(now));
++        }
++        long cut = now - WINDOW_MS;
++        while (!HITS.isEmpty() && HITS.peekFirst().longValue() < cut) HITS.removeFirst();
++
++        int h = HITS.size();
++        if (h <= 0) level = SLEEP;
++        else if (h <= 2) level = IDLE;
++        else if (h <= 8) level = ALERT;
++        else level = BLAZE;
++        return level;
++    }
++
++    /** 当前状态对应的夏娜碳 GIF。 */
++    public static int gifOf(int lv) {
++        switch (lv) {
++            case IDLE:
++                return R.drawable.shana_idle;
++            case ALERT:
++                return R.drawable.shana_alert;
++            case BLAZE:
++                return R.drawable.shana_blaze;
++            default:
++                return R.drawable.shana_sleep;
++        }
++    }
++
++    public static String nameOf(int lv) {
++        switch (lv) {
++            case IDLE:
++                return "待机";
++            case ALERT:
++                return "警觉";
++            case BLAZE:
++                return "爆燃";
++            default:
++                return "睡觉";
++        }
++    }
++}
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/ShanaVpnService.java shana219new/app/src/main/java/com/shana/tan/ShanaVpnService.java
+--- shana219/app/src/main/java/com/shana/tan/ShanaVpnService.java	2026-12-24 22:21:32.000000000 +0800
++++ shana219new/app/src/main/java/com/shana/tan/ShanaVpnService.java	2026-12-26 21:15:04.040997593 +0800
+@@ -12,7 +12,7 @@
+ import android.os.ParcelFileDescriptor;
+ import android.widget.Toast;
+ 
+-/** 前台 VPN 服务：建立 tun 接口并驱动拦截引擎。 */
++/** 前台 VPN 服务：全流量 tun → VpnEngine（IP/端口 按自家规则判，域名按 hosts 规则判）。 */
+ public class ShanaVpnService extends VpnService {
+ 
+     public static final String ACTION_START = "com.shana.tan.action.START";
+@@ -69,7 +69,7 @@
+         startForegroundSafely();
+ 
+         if (running) {
+-            updateNotification("拦截中");
++            updateNotification("拦截中 · " + RuleManager.get(this).rules().countText());
+             return START_STICKY;
+         }
+ 
+@@ -121,13 +121,14 @@
+         try {
+             b.setSession("夏娜拦截");
+             b.setMtu(1500);
+-            b.addAddress("10.8.0.2", 32);
++            // 每次连接都换一个随机虚拟地址，不再固定 10.8.0.2
++            b.addAddress(randomV4(), 32);
++            b.addAddress(randomV6(), 64);
++            // 全流量进 tun（要按 IP/端口 判就得看到所有连接），DNS 给公共解析
++            b.addDnsServer(DNS4);
++            b.addDnsServer(DNS6);
+             b.addRoute("0.0.0.0", 0);
+-            b.addAddress("fd00:0:0:0:0:0:0:2", 64);
+             b.addRoute("::", 0);
+-            b.addDnsServer("223.5.5.5");
+-            b.addDnsServer("119.29.29.29");
+-            // 非阻塞 tun：引擎用 poll 等可读后再读，不会空转（见 VpnEngine.run）
+             b.setBlocking(false);
+ 
+             int added = 0;
+@@ -163,7 +164,7 @@
+             engine = new VpnEngine(this, tun.getFileDescriptor(), prefs);
+             engineThread = new Thread(engine, "shana-engine");
+             engineThread.start();
+-            // 引擎意外退出就收尾，避免 VPN 挂着但应用没网
++            // 引擎意外退出就收尾，避免 VPN 挂着但解析全断
+             Thread watch = new Thread(new Runnable() {
+                 @Override
+                 public void run() {
+@@ -194,9 +195,37 @@
+         setRunning(true);
+         updateNotification("拦截中 · " + RuleManager.get(this).rules().countText());
+ 
++        // 拦截开着就把夏娜碳悬浮窗也拉起来：它当前台，整个进程（含主页）就保活了
++        try {
++            if (prefs.islandEnabled() && FloatingIsland.canShow(this)) {
++                IslandManager.get(this).showIfPossible();
++            }
++        } catch (Throwable ignore) {
++        }
++
+         return true;
+     }
+ 
++    /** Virtual Hosts 那套做法：只拦 DNS，上游用这两个公共 DNS。 */
++    public static final String DNS4 = "223.5.5.5";
++    public static final String DNS6 = "2400:3200::1";
++
++    private static final java.util.Random RND = new java.util.Random();
++
++    /** 10.0.0.0/8 里随机挑一个地址（避开 .0 / .255 结尾）。 */
++    private static String randomV4() {
++        int a = 1 + RND.nextInt(254);
++        int b = RND.nextInt(256);
++        int c = 2 + RND.nextInt(253);
++        return "10." + a + "." + b + "." + c;
++    }
++
++    /** fd00::/8（ULA）里随机挑一个 64 位地址。 */
++    private static String randomV6() {
++        return String.format(java.util.Locale.US, "fd%02x:%04x:%04x::%x",
++                1 + RND.nextInt(254), RND.nextInt(0x10000), RND.nextInt(0x10000), 1 + RND.nextInt(0xFFFE));
++    }
++
+     private void closeTun() {
+         if (tun != null) {
+             try {
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/VpnEngine.java shana219new/app/src/main/java/com/shana/tan/VpnEngine.java
+--- shana219/app/src/main/java/com/shana/tan/VpnEngine.java	2026-12-24 21:46:36.000000000 +0800
++++ shana219new/app/src/main/java/com/shana/tan/VpnEngine.java	2026-12-26 21:14:53.984997597 +0800
+@@ -444,6 +444,33 @@
+ 
+     // ---------------------------------------------------------------- TCP
+ 
++
++    /**
++     * 统一判定（自家老方案）：
++     *  - 黑名单：IP 命中或端口命中就拦；
++     *  - 白名单：命中的放行（域名在 hosts 表里也算命中），没命中的一律拦。
++     */
++    private boolean isBlocked(RuleSet rs, byte[] dst, String hname, int port) {
++        boolean wl = prefs.whitelistMode();
++        boolean hit = rs.ipPort.matchesIp(dst) || rs.ipPort.matchesPort(port);
++        if (!wl) return hit;
++        if (hit) return false;
++        if (hname != null
++                && (rs.hosts.lookup(hname, false) != null || rs.hosts.lookup(hname, true) != null)) {
++            return false;
++        }
++        return true;
++    }
++
++    /** 命中的是什么规则，写日志用。 */
++    private String hitReason(RuleSet rs, byte[] dst, int port) {
++        String ipt = rs.ipPort.matchedIpText(dst);
++        if (ipt != null) return "命中 IP 规则 " + ipt;
++        String pt = rs.ipPort.matchedPortText(port);
++        if (pt != null) return "命中端口规则 " + pt;
++        return prefs.whitelistMode() ? "未命中白名单" : "放行";
++    }
++
+     private void handleTcp(byte[] p, int off, int end, boolean v6, byte[] ip, int srcOff, int dstOff) {
+         if (end - off < 20) return;
+         int sport = PacketUtil.u16(p, off);
+@@ -470,9 +497,12 @@
+             int alen = v6 ? 16 : 4;
+             byte[] src = Arrays.copyOfRange(ip, srcOff, srcOff + alen);
+             byte[] dst = Arrays.copyOfRange(ip, dstOff, dstOff + alen);
+-            RuleManager.Decision d = rules.evaluateWithoutDomain(dst, dport);
+-            if (d.block) {
+-                log(true, "TCP", dst, dport, null, "", d.reason);
++            // 自家老方案：SYN 时按 目标 IP 规则 / 端口规则（+ DNS 反查到的域名）判
++            String hname = DnsUtil.lookupDomain(host(dst));
++            RuleSet rs = rules.rules();
++            boolean hit = rs.ipPort.matchesIp(dst) || rs.ipPort.matchesPort(dport);
++            if (isBlocked(rs, dst, hname, dport)) {
++                log(true, "TCP", dst, dport, hname, "", hitReason(rs, dst, dport));
+                 sendRst(v6, src, dst, sport, dport, seq + 1);
+                 return;
+             }
+@@ -481,17 +511,9 @@
+             ns.sndNext = random.nextInt() & 0xFFFFFFFFL;
+             ns.peerAck = ns.sndNext;
+             ns.app = resolveApp(PROTO_TCP, src, sport, dst, dport);
+-            ns.domain = DnsUtil.lookupDomain(host(dst));
+-            if (ns.domain != null) {
+-                RuleManager.Decision dd = rules.evaluate(dst, dport, ns.domain);
+-                if (dd.block) {
+-                    log(true, "TCP", dst, dport, ns.domain, ns.app, dd.reason);
+-                    sendRst(v6, src, dst, sport, dport, seq + 1);
+-                    return;
+-                }
+-            }
++            ns.domain = hname;
+             tcpSessions.put(key, ns);
+-            if (prefs.logAllow()) log(false, "TCP", dst, dport, ns.domain, ns.app, d.reason);
++            if (prefs.logAllow()) log(false, "TCP", dst, dport, ns.domain, ns.app, "放行");
+             openChannel(ns);
+             return;
+         }
+@@ -508,34 +530,6 @@
+ 
+         if (payloadLen > 0 && seq == s.rcvNext) {
+             if (s.outboxBytes > MAX_OUTBOX_BYTES) return; // 下游写不动，先不回 ACK，等对端重传
+-            // 嗅探缓冲按需分配：大多数短连接根本用不满 4KB
+-            byte[] sniffBuf = s.sniffBuf;
+-            if (s.domain == null) {
+-                if (sniffBuf == null) {
+-                    sniffBuf = new byte[4096];
+-                    s.sniffBuf = sniffBuf;
+-                }
+-                if (s.sniffLen < sniffBuf.length) {
+-                    // ClientHello 可能跨多个 TCP 段（带后量子 key share 时常见），要攒起来再嗅
+-                    int n = Math.min(payloadLen, sniffBuf.length - s.sniffLen);
+-                    System.arraycopy(p, payloadOff, sniffBuf, s.sniffLen, n);
+-                    s.sniffLen += n;
+-                    String d = Sniffer.sniff(sniffBuf, s.sniffLen);
+-                    if (d == null && s.remotePort == 53 && s.sniffLen > 14) {
+-                        d = DnsUtil.queryName(sniffBuf, 2, s.sniffLen - 2);   // DNS over TCP：前 2 字节是长度
+-                    }
+-                    if (d != null) {
+-                        s.domain = d;
+-                        RuleManager.Decision dd = rules.evaluate(s.remoteAddr, dport, d);
+-                        if (dd.block) {
+-                            log(true, "TCP", s.remoteAddr, dport, d, s.app, dd.reason);
+-                            sendRst(s.v6, s.clientAddr, s.remoteAddr, s.clientPort, s.remotePort, s.sndNext);
+-                            closeSession(s, false);
+-                            return;
+-                        }
+-                    }
+-                }
+-            }
+             byte[] data = Arrays.copyOfRange(p, payloadOff, payloadOff + payloadLen);
+             s.rcvNext = (s.rcvNext + payloadLen) & 0xFFFFFFFFL;
+             enqueueUp(s, data);
+@@ -807,55 +801,51 @@
+             int alen = v6 ? 16 : 4;
+             byte[] src = Arrays.copyOfRange(ip, srcOff, srcOff + alen);
+             byte[] dst = Arrays.copyOfRange(ip, dstOff, dstOff + alen);
+-            String qname = null;
+-            RuleManager.Decision early = null;      // 已经判过的决定（例如 DNS 查询名）
+-            // DNS（53）：命中的域名就在本地回 NXDOMAIN，App 立刻失败而不是等超时
++            String qname = DnsUtil.lookupDomain(host(dst));
+             if (dport == 53) {
+-                qname = DnsUtil.queryName(p, payloadOff, payloadLen);
+-                if (qname != null) {
+-                    early = rules.evaluate(dst, dport, qname);
+-                    if (early.block) {
+-                        log(true, "UDP", dst, dport, qname, "", early.reason);
+-                        // 本地回 NXDOMAIN：域名不存在，App 立刻失败（不用等 DNS 超时）
+-                        byte[] resp = DnsUtil.buildNxDomain(p, payloadOff, payloadLen);
++                // DNS：Virtual Hosts 同款 hosts 规则 —— 命中就本地应答，没命中照常转发
++                String qn = DnsUtil.queryName(p, payloadOff, payloadLen);
++                if (qn != null) {
++                    qname = qn;
++                    HostsRules hosts = rules.rules().hosts;
++                    int qt = DnsUtil.qtype(p, payloadOff, payloadLen);
++                    InetAddress h4 = hosts.lookup(qn, false);
++                    InetAddress h6 = hosts.lookup(qn, true);
++                    boolean matched = h4 != null || h6 != null;
++                    boolean wl = prefs.whitelistMode();
++                    if (matched != wl) {
++                        byte[] resp;
++                        String reason;
++                        if (wl) {
++                            resp = DnsUtil.buildNxDomain(p, payloadOff, payloadLen);
++                            reason = "未命中白名单";
++                        } else {
++                            reason = "命中 hosts 规则";
++                            if (qt == 1 && h4 != null) {
++                                resp = DnsUtil.buildAnswer(p, payloadOff, payloadLen, h4.getAddress());
++                                reason = reason + " → " + host(h4.getAddress());
++                            } else if (qt == 28 && h6 != null) {
++                                resp = DnsUtil.buildAnswer(p, payloadOff, payloadLen, h6.getAddress());
++                                reason = reason + " → " + host(h6.getAddress());
++                            } else {
++                                resp = DnsUtil.buildNoData(p, payloadOff, payloadLen);
++                                reason = reason + " → 空（" + (qt == 28 ? "规则里没有 IPv6 地址"
++                                        : qt == 1 ? "规则里没有 IPv4 地址" : "qtype " + qt + " 没有记录") + "）";
++                            }
++                        }
+                         if (resp != null) {
+-                            byte[] pkt = PacketUtil.buildUdp(v6, dst, src, dport, sport,
+-                                    resp, 0, resp.length);
++                            byte[] pkt = PacketUtil.buildUdp(v6, dst, src, dport, sport, resp, 0, resp.length);
+                             writeTun(pkt);
+                         }
++                        log(true, "UDP", dst, dport, qn, "", reason);
+                         return;
+                     }
+                 }
+-            }
+-            // QUIC / HTTP/3：解 Initial 包拿 SNI，域名规则也能拦 UDP 443
+-            if (qname == null) {
+-                String sni = QuicSniffer.sni(p, payloadOff, payloadLen);
+-                if (sni != null) {
+-                    qname = sni;
+-                    RuleManager.Decision qd = rules.evaluate(dst, dport, sni);
+-                    if (qd.block) {
+-                        log(true, "UDP", dst, dport, sni, "", qd.reason);
+-                        return;
+-                    }
+-                }
+-            }
+-            // 兜底：DNS 应答缓存里的 IP → 域名 反查
+-            if (qname == null) {
+-                String cached = DnsUtil.lookupDomain(host(dst));
+-                if (cached != null) {
+-                    qname = cached;
+-                    RuleManager.Decision cd = rules.evaluate(dst, dport, cached);
+-                    if (cd.block) {
+-                        log(true, "UDP", dst, dport, cached, "", cd.reason);
+-                        return;
+-                    }
+-                }
+-            }
+-            RuleManager.Decision d = early;
+-            if (d == null) {
+-                d = rules.evaluateWithoutDomain(dst, dport);
+-                if (d.block) {
+-                    log(true, "UDP", dst, dport, qname, "", d.reason);
++            } else {
++                // 其它 UDP 新连接：同样是按 目标 IP 规则 / 端口规则 判
++                RuleSet rs = rules.rules();
++                if (isBlocked(rs, dst, qname, dport)) {
++                    log(true, "UDP", dst, dport, qname, "", hitReason(rs, dst, dport));
+                     return;
+                 }
+             }
+@@ -882,7 +872,7 @@
+                 s = ns;
+                 if (prefs.logAllow()) {
+                     log(false, "UDP", dst, dport, qname,
+-                            resolveApp(PROTO_UDP, src, sport, dst, dport), d.reason);
++                            resolveApp(PROTO_UDP, src, sport, dst, dport), "放行");
+                 }
+             } catch (Throwable t) {
+                 return;
+Binary files shana219/app/src/main/res/drawable-nodpi/shana_avatar.png and shana219new/app/src/main/res/drawable-nodpi/shana_avatar.png differ
+Binary files shana219/app/src/main/res/drawable-nodpi/shana_card_bg.jpg and shana219new/app/src/main/res/drawable-nodpi/shana_card_bg.jpg differ
+Binary files shana219/app/src/main/res/drawable-nodpi/shana_info_bg.jpg and shana219new/app/src/main/res/drawable-nodpi/shana_info_bg.jpg differ

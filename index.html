@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>夏娜拦截 · 官网</title>
+<meta name="description" content="夏娜拦截 — Android 全流量拦截工具。域名 hosts 规则、IP / 端口规则、云规则、连接日志。">
+<link rel="icon" href="assets/icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <div class="brand"><img src="assets/icon.png" alt="">夏娜拦截</div>
+    <nav>
+      <a href="#features">功能</a>
+      <a href="#rules">规则</a>
+      <a href="#download">下载</a>
+      <a href="#about">说明</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <div class="hero">
+    <div class="txt">
+      <h1>夏娜<em>拦截</em></h1>
+      <p class="lead">Android 全流量拦截 · 域名 hosts 规则 · IP / 端口规则 · 云规则下发 · 连接日志。<br>
+      说人话：想让谁连不上，写一条规则就行。</p>
+      <div class="btns">
+        <a class="btn" href="downloads/夏娜拦截-v2.19.1-夏娜碳.apk" download>⬇ 下载 APK <small>v2.19.1-夏娜碳</small></a>
+        <a class="btn ghost" href="#download">全部文件</a>
+      </div>
+    </div>
+    <div class="shana">
+      <img src="assets/shana_idle.gif" alt="夏娜">
+      <div class="cap">I am 莉艾尔, from the future,<br>and I'll do it for you now.</div>
+    </div>
+  </div>
+
+  <section id="features">
+    <h2>它<span>能做什么</span></h2>
+    <div class="grid">
+      <div class="card feat">
+        <span class="tag">VPN · 全流量</span>
+        <h3>全流量接管</h3>
+        <p>基于 Android VpnService，IPv4 / IPv6、TCP / UDP 全接管；只对「应用」页勾选的应用生效。</p>
+      </div>
+      <div class="card feat">
+        <span class="tag">域名</span>
+        <h3>hosts 规则</h3>
+        <p>跟 hosts 文件一样的写法：<code>127.0.0.1 xxx.com</code>、<code>::1</code>，一行多 IP、子域 <code>.xxx.com</code> 都支持。</p>
+      </div>
+      <div class="card feat">
+        <span class="tag">IP</span>
+        <h3>IP 规则</h3>
+        <p>单个 IP 或 CIDR：<code>1.2.3.4</code>、<code>36.155.202.0/24</code>，v4 / v6 都行，全端口拦。</p>
+      </div>
+      <div class="card feat">
+        <span class="tag">端口</span>
+        <h3>端口规则</h3>
+        <p>单端口或区间：<code>17500</code>、<code>10000-10500</code>；命中即拦（TCP 回 RST，UDP 丢包）。</p>
+      </div>
+      <div class="card feat">
+        <span class="tag">云规则</span>
+        <h3>云端规则</h3>
+        <p>规则文本加密下发，一键「云端获取」更新；数据只留在本机。</p>
+      </div>
+      <div class="card feat">
+        <span class="tag">日志</span>
+        <h3>连接日志</h3>
+        <p>每条连接记 时间 / 动作 / 协议 / 域名 / 目标 IP / 端口 / 应用 / 次数 / 原因，可一键导出。</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="rules">
+    <h2>规则<span>怎么写</span></h2>
+    <div class="card">
+<pre><span class="k">name:</span>夏娜拦截[测试][黑]
+<span class="k">type:</span>和平精英
+<span class="k">notice:</span>黑名单，选我记得点一下噢
+
+<span class="k">ip:</span>
+14.22.9.201
+36.155.202.0/24
+<span class="k">port:</span>
+17500
+10000-10500
+<span class="k">domain:</span>
+::1 127.0.0.1 down.anticheatexpert.com
+2409:8c0c:310:7300::38 183.201.84.112 nj.cschannel.anticheatexpert.com
+</pre>
+      <table>
+        <tr><th>段</th><th>写法</th><th>说明</th></tr>
+        <tr><td><code>ip:</code></td><td>单 IP / CIDR</td><td>命中 → 该 IP 全部端口都拦</td></tr>
+        <tr><td><code>port:</code></td><td>单端口 / <code>起-止</code></td><td>命中 → 所有 IP 的这个端口都拦</td></tr>
+        <tr><td><code>domain:</code></td><td><code>IP IP 域名</code> · 子域加 <code>.</code></td><td>DNS 查询命中 → 直接本地回答你写的 IP</td></tr>
+      </table>
+      <p class="small">黑名单：命中就拦；白名单：只放行命中的。</p>
+    </div>
+  </section>
+
+  <section id="download">
+    <h2><span>下载</span></h2>
+    <div class="dl">
+      <div class="card item">
+        <a class="name" href="downloads/夏娜拦截-v2.19.1-夏娜碳.apk" download>夏娜拦截-v2.19.1-夏娜碳.apk</a>
+        <span class="meta">正式版 · release · 53 MB</span>
+        <span class="row"><a class="btn" href="downloads/夏娜拦截-v2.19.1-夏娜碳.apk" download>下载</a></span>
+      </div>
+      <div class="card item">
+        <a class="name" href="downloads/夏娜拦截-v2.19.1-夏娜碳-debug.apk" download>夏娜拦截-v2.19.1-夏娜碳-debug.apk</a>
+        <span class="meta">调试版 · debug · 73 MB</span>
+        <span class="row"><a class="btn ghost" href="downloads/夏娜拦截-v2.19.1-夏娜碳-debug.apk" download>下载</a></span>
+      </div>
+      <div class="card item">
+        <a class="name" href="downloads/夏娜拦截-v2.19.1-夏娜碳源码.zip">夏娜拦截-v2.19.1-夏娜碳源码.zip</a>
+        <span class="meta">完整可编译源码 · 0.9 MB</span>
+        <span class="row"><a class="btn ghost" href="downloads/夏娜拦截-v2.19.1-夏娜碳源码.zip">下载</a></span>
+      </div>
+      <div class="card item">
+        <a class="name" href="downloads/夏娜拦截-夏娜碳改造.patch">夏娜拦截-夏娜碳改造.patch</a>
+        <span class="meta">相对 2.19.1 原版的补丁</span>
+        <span class="row"><a class="btn ghost" href="downloads/夏娜拦截-夏娜碳改造.patch">下载</a></span>
+      </div>
+      <div class="card item">
+        <a class="name" href="downloads/夏娜拦截-夏娜碳改造-说明.md">夏娜拦截-夏娜碳改造-说明.md</a>
+        <span class="meta">改了哪些、怎么编</span>
+        <span class="row"><a class="btn ghost" href="downloads/夏娜拦截-夏娜碳改造-说明.md">查看</a></span>
+      </div>
+    </div>
+  </section>
+
+  <section id="about">
+    <h2><span>说明</span></h2>
+    <div class="card">
+      <table>
+        <tr><th>版本</th><td>2.19.1-夏娜碳（versionCode 50）</td></tr>
+        <tr><th>包名</th><td>com.shana.tan</td></tr>
+        <tr><th>系统</th><td>Android 12 及以上（minSdk 31）</td></tr>
+        <tr><th>权限</th><td>VpnService（建 VPN 要你点允许）</td></tr>
+      </table>
+      <p class="small">
+        安装后在「应用」页勾选要接管的应用 → 主页「云端获取」拉规则 → 选一条规则 → 开启。
+        日志页可以看每条连接命中/放行，也能一键导出。
+      </p>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <strong>夏娜拦截</strong> · 拦截.cn（<code>xn--mou4p.cn</code>）<br>
+    <span class="small">本页面为静态站点，下载文件放在同目录 downloads/ 下。</span>
+  </div>
+</footer>
+
+</body>
+</html>
