@@ -1681,8 +1681,8 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
  }
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/HostsRules.java shana219new/app/src/main/java/com/shana/tan/HostsRules.java
 --- shana219/app/src/main/java/com/shana/tan/HostsRules.java	1970-01-01 08:00:00.000000000 +0800
-+++ shana219new/app/src/main/java/com/shana/tan/HostsRules.java	2026-12-26 13:05:44.703980416 +0800
-@@ -0,0 +1,158 @@
++++ shana219new/app/src/main/java/com/shana/tan/HostsRules.java	2026-12-27 23:37:20.787027699 +0800
+@@ -0,0 +1,185 @@
 +package com.shana.tan;
 +
 +import java.net.InetAddress;
@@ -1812,6 +1812,33 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +        }
 +    }
 +
++    /** 导出成 hosts 行：IPv6地址 IPv4地址 域名（有哪个写哪个）。 */
++    public java.util.List<String> exportLines() {
++        java.util.LinkedHashMap<String, String[]> m = new java.util.LinkedHashMap<String, String[]>();
++        for (java.util.Map.Entry<String, InetAddress> e : v6.entrySet()) {
++            String[] p = m.get(e.getKey());
++            if (p == null) { p = new String[2]; m.put(e.getKey(), p); }
++            p[0] = e.getValue().getHostAddress();
++        }
++        for (java.util.Map.Entry<String, InetAddress> e : v4.entrySet()) {
++            String[] p = m.get(e.getKey());
++            if (p == null) { p = new String[2]; m.put(e.getKey(), p); }
++            p[1] = e.getValue().getHostAddress();
++        }
++        java.util.ArrayList<String> out = new java.util.ArrayList<String>();
++        for (java.util.Map.Entry<String, String[]> e : m.entrySet()) {
++            String h = e.getKey();
++            if (h.endsWith(".")) h = h.substring(0, h.length() - 1);
++            String[] p = e.getValue();
++            StringBuilder sb = new StringBuilder();
++            if (p[0] != null) sb.append(p[0]).append(' ');
++            if (p[1] != null) sb.append(p[1]).append(' ');
++            sb.append(h);
++            out.add(sb.toString());
++        }
++        return out;
++    }
++
 +    /**
 +     * 查 hosts 表。
 +     * @param qname 查询域名（带不带尾点都行，大小写都行）
@@ -1843,8 +1870,8 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +}
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/IpPortRules.java shana219new/app/src/main/java/com/shana/tan/IpPortRules.java
 --- shana219/app/src/main/java/com/shana/tan/IpPortRules.java	1970-01-01 08:00:00.000000000 +0800
-+++ shana219new/app/src/main/java/com/shana/tan/IpPortRules.java	2026-12-26 21:14:33.524997605 +0800
-@@ -0,0 +1,233 @@
++++ shana219new/app/src/main/java/com/shana/tan/IpPortRules.java	2026-12-27 23:37:20.787027699 +0800
+@@ -0,0 +1,247 @@
 +package com.shana.tan;
 +
 +import java.net.InetAddress;
@@ -1892,6 +1919,20 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +
 +    public int ipCount() {
 +        return ips.size();
++    }
++
++    /** 导出 IP 规则原文（一行一条）。 */
++    public java.util.List<String> exportIps() {
++        java.util.ArrayList<String> out = new java.util.ArrayList<String>();
++        for (IpRule r : ips) out.add(r.text);
++        return out;
++    }
++
++    /** 导出端口规则原文（一行一条）。 */
++    public java.util.List<String> exportPorts() {
++        java.util.ArrayList<String> out = new java.util.ArrayList<String>();
++        for (PortRule r : ports) out.add(r.text);
++        return out;
 +    }
 +
 +    public int portCount() {
@@ -3450,10 +3491,12 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
  }
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/RulesScreen.kt shana219new/app/src/main/java/com/shana/tan/RulesScreen.kt
 --- shana219/app/src/main/java/com/shana/tan/RulesScreen.kt	1970-01-01 08:00:00.000000000 +0800
-+++ shana219new/app/src/main/java/com/shana/tan/RulesScreen.kt	2026-12-27 23:11:47.527028284 +0800
-@@ -0,0 +1,301 @@
++++ shana219new/app/src/main/java/com/shana/tan/RulesScreen.kt	2026-12-27 23:37:26.431027697 +0800
+@@ -0,0 +1,351 @@
 +package com.shana.tan
 +
++import androidx.activity.compose.rememberLauncherForActivityResult
++import androidx.activity.result.contract.ActivityResultContracts
 +import androidx.compose.foundation.layout.Arrangement
 +import androidx.compose.foundation.layout.Column
 +import androidx.compose.foundation.layout.PaddingValues
@@ -3466,6 +3509,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +import androidx.compose.runtime.getValue
 +import androidx.compose.runtime.mutableStateOf
 +import androidx.compose.runtime.remember
++import androidx.compose.runtime.rememberCoroutineScope
 +import androidx.compose.runtime.setValue
 +import androidx.compose.ui.Modifier
 +import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -3490,6 +3534,9 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +import top.yukonga.miuix.kmp.theme.MiuixTheme
 +import top.yukonga.miuix.kmp.utils.overScrollVertical
 +import top.yukonga.miuix.kmp.utils.scrollEndHaptic
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.withContext
 +
 +/** 一条示例：code = 写法，desc = 这是干什么的。 */
 +private data class Ex(val code: String, val desc: String)
@@ -3505,6 +3552,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +    val rm = RuleManager.get(ctx)
 +    val cs = MiuixTheme.colorScheme
 +    val scrollBehavior = MiuixScrollBehavior()
++    val scope = rememberCoroutineScope()
 +
 +    var customOn by remember { mutableStateOf(prefs.customRulesEnabled()) }
 +    var ipText by remember { mutableStateOf(prefs.getCustomIp()) }
@@ -3530,6 +3578,32 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +
 +    fun refreshCur() {
 +        cur = rm.rules().countText()
++    }
++
++    // 导入规则文件：读文本 → RuleParser 解析 → 自动分到 IP / 端口 / 域名 三格
++    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
++        if (uri != null) {
++            scope.launch {
++                val t = withContext(Dispatchers.IO) { readRuleFile(ctx, uri) }
++                if (t == null || t.isBlank()) {
++                    toast(ctx, "读不了这个文件")
++                } else {
++                    val all = RuleParser.parseAll(t)
++                    if (all.isEmpty()) {
++                        toast(ctx, "文件里没解析出规则")
++                    } else {
++                        val rs = all[0]
++                        val ips = rs.ipPort.exportIps()
++                        val ports = rs.ipPort.exportPorts()
++                        val doms = rs.hosts.exportLines()
++                        if (ips.isNotEmpty()) ipText = ips.joinToString("\n")
++                        if (ports.isNotEmpty()) portText = ports.joinToString("\n")
++                        if (doms.isNotEmpty()) domText = doms.joinToString("\n")
++                        toast(ctx, "已导入：IP ${ips.size} · 端口 ${ports.size} · 域名 ${doms.size}")
++                    }
++                }
++            }
++        }
 +    }
 +
 +    Scaffold(
@@ -3680,6 +3754,11 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +                Card(modifier = Modifier.fillMaxWidth()) {
 +                    Column(modifier = Modifier.padding(12.dp)) {
 +                        TextButton(
++                            text = "导入规则文件",
++                            onClick = { importLauncher.launch(arrayOf("*/*")) },
++                            modifier = Modifier.fillMaxWidth()
++                        )
++                        TextButton(
 +                            text = "保存并应用",
 +                            onClick = {
 +                                persist()
@@ -3751,6 +3830,18 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +            color = cs.onSurfaceVariantSummary,
 +            modifier = Modifier.padding(top = 6.dp)
 +        )
++    }
++}
++
++/** 读用户选的规则文件（txt / hosts 等），UTF-8。 */
++private fun readRuleFile(ctx: android.content.Context, uri: android.net.Uri): String? {
++    return try {
++        ctx.contentResolver.openInputStream(uri)?.use { inp ->
++            val s = inp.readBytes().toString(Charsets.UTF_8)
++            if (s.startsWith("\uFEFF")) s.substring(1) else s
++        }
++    } catch (t: Throwable) {
++        null
 +    }
 +}
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/SettingsScreen.kt shana219new/app/src/main/java/com/shana/tan/SettingsScreen.kt
