@@ -2481,6 +2481,54 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +        return "导出失败：" + (t.message ?: t.javaClass.simpleName)
 +    }
 +}
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/NoteCodec.java shana219new/app/src/main/java/com/shana/tan/NoteCodec.java
+--- shana219/app/src/main/java/com/shana/tan/NoteCodec.java	1970-01-01 08:00:00.000000000 +0800
++++ shana219new/app/src/main/java/com/shana/tan/NoteCodec.java	2026-12-27 23:23:35.639028014 +0800
+@@ -0,0 +1,44 @@
++package com.shana.tan;
++
++import java.nio.charset.StandardCharsets;
++import java.util.Base64;
++
++/**
++ * 微云笔记正文的「防溯源 / 防 AI 直读」编码。
++ *
++ * 笔记里存成：SN1:&lt;base64(xor(utf8(正文)))&gt;
++ *  - 抓下来先看有没有 SN1: 前缀，有就先 base64 解、再用 Secret 的流密钥 XOR 还原；
++ *  - 没有前缀（老笔记的明文）就原样返回，不影响老写法。
++ *
++ * 直接读笔记只能看到一串乱码；翻 APK 也得把 Secret 的密钥和这段逻辑对起来才能还原。
++ */
++public final class NoteCodec {
++
++    /** 编码后的笔记前缀。 */
++    public static final String PREFIX = "SN1:";
++
++    private NoteCodec() {
++    }
++
++    public static String decode(String text) {
++        if (text == null) return "";
++        String flat = text.trim();
++        int i = flat.indexOf(PREFIX);
++        if (i < 0) return text;                       // 明文老笔记
++        String body = flat.substring(i + PREFIX.length()).replaceAll("\\s+", "");
++        if (body.length() == 0) return text;
++        try {
++            byte[] enc = Base64.getDecoder().decode(body);
++            byte[] raw = Secret.xor(enc);
++            return new String(raw, StandardCharsets.UTF_8);
++        } catch (Throwable t) {
++            return text;
++        }
++    }
++
++    public static String encode(String plain) {
++        if (plain == null) plain = "";
++        byte[] enc = Secret.xor(plain.getBytes(StandardCharsets.UTF_8));
++        return PREFIX + Base64.getEncoder().encodeToString(enc);
++    }
++}
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/NoticeFetcher.java shana219new/app/src/main/java/com/shana/tan/NoticeFetcher.java
 --- shana219/app/src/main/java/com/shana/tan/NoticeFetcher.java	1970-01-01 08:00:00.000000000 +0800
 +++ shana219new/app/src/main/java/com/shana/tan/NoticeFetcher.java	2026-12-27 22:13:49.747029611 +0800
@@ -2668,6 +2716,18 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +        sp.edit().putLong("notice_at", v).apply();
 +    }
  }
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/RuleFetcher.java shana219new/app/src/main/java/com/shana/tan/RuleFetcher.java
+--- shana219/app/src/main/java/com/shana/tan/RuleFetcher.java	2026-12-24 20:11:38.000000000 +0800
++++ shana219new/app/src/main/java/com/shana/tan/RuleFetcher.java	2026-12-27 23:23:39.323028012 +0800
+@@ -64,6 +64,8 @@
+                 r.error = "没有在分享页里找到笔记内容";
+                 return r;
+             }
++            // 防溯源/防 AI 直读：笔记是 SN1:... 编码的，这里解回明文；明文老笔记原样放行
++            text = NoteCodec.decode(text);
+             r.text = text;
+             return r;
+         } catch (Exception e) {
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/RuleManager.java shana219new/app/src/main/java/com/shana/tan/RuleManager.java
 --- shana219/app/src/main/java/com/shana/tan/RuleManager.java	2026-12-24 20:11:38.000000000 +0800
 +++ shana219new/app/src/main/java/com/shana/tan/RuleManager.java	2026-12-27 22:44:00.691028920 +0800
