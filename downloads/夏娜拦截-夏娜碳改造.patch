@@ -1384,7 +1384,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +}
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/HomeScreen.kt shana219new/app/src/main/java/com/shana/tan/HomeScreen.kt
 --- shana219/app/src/main/java/com/shana/tan/HomeScreen.kt	2026-12-24 22:38:50.000000000 +0800
-+++ shana219new/app/src/main/java/com/shana/tan/HomeScreen.kt	2026-12-25 00:08:53.718990912 +0800
++++ shana219new/app/src/main/java/com/shana/tan/HomeScreen.kt	2026-12-27 22:14:07.011029604 +0800
 @@ -1,7 +1,10 @@
  package com.shana.tan
  
@@ -1404,7 +1404,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
  import androidx.compose.foundation.layout.statusBars
  import androidx.compose.material.icons.Icons
  import androidx.compose.material.icons.rounded.CheckCircleOutline
-@@ -33,8 +37,13 @@
+@@ -33,9 +37,15 @@
  import androidx.compose.runtime.setValue
  import androidx.compose.ui.Alignment
  import androidx.compose.ui.Modifier
@@ -1416,9 +1416,20 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
  import androidx.compose.ui.platform.LocalContext
 +import androidx.compose.ui.res.painterResource
  import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.text.style.TextOverflow
  import androidx.compose.ui.unit.Dp
  import androidx.compose.ui.unit.dp
-@@ -80,6 +89,7 @@
+ import androidx.compose.ui.unit.sp
+@@ -65,6 +75,8 @@
+     val cs = MiuixTheme.colorScheme
+ 
+     var syncing by remember { mutableStateOf(false) }
++    var notice by remember { mutableStateOf(prefs.getNotice()) }
++    var showNotice by remember { mutableStateOf(false) }
+     var dialogRules by remember { mutableStateOf<List<RuleSet>>(emptyList()) }
+     var typePkgs by remember { mutableStateOf<Map<String, String?>>(emptyMap()) }
+ 
+@@ -80,9 +92,29 @@
      val selected = prefs.getSelectedApps().size
      val blocked = LogStore.blockedCount()
      val allowed = LogStore.allowedCount()
@@ -1426,7 +1437,37 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
  
      val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
  
-@@ -120,6 +130,13 @@
++    // 公告：从公告笔记拉文本；失败就继续用本地缓存的那份
++    val refreshNotice: () -> Unit = {
++        scope.launch {
++            val res = withContext(Dispatchers.IO) { NoticeFetcher.fetch() }
++            if (res.text != null && res.text.isNotEmpty()) {
++                notice = res.text
++                prefs.setNotice(res.text)
++                prefs.setNoticeAt(System.currentTimeMillis())
++            }
++        }
++    }
++
++    // 启动时拉一次（6 小时内不重复拉）
++    LaunchedEffect(Unit) {
++        if (notice.isEmpty() || System.currentTimeMillis() - prefs.getNoticeAt() > 6L * 3600 * 1000) {
++            refreshNotice()
++        }
++    }
++
+     val doFetch: () -> Unit = {
+         if (!syncing) {
+             syncing = true
+@@ -92,6 +124,7 @@
+                 if (res.text != null) {
+                     val all = RuleParser.parseAll(res.text)
+                     if (all.isEmpty()) toast(ctx, "云端没有解析到规则") else dialogRules = all
++                    refreshNotice()
+                 } else {
+                     toast(ctx, "获取失败：" + res.error)
+                 }
+@@ -120,6 +153,13 @@
                      modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
                      verticalAlignment = Alignment.CenterVertically
                  ) {
@@ -1440,16 +1481,89 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
                      Text(
                          text = "夏娜拦截",
                          fontSize = 22.sp,
-@@ -138,7 +155,7 @@
+@@ -138,7 +178,41 @@
                      )
                  }
  
 -                StatusCard(running, selected, prefs.whitelistMode(), onToggleVpn)
++                if (notice.isNotEmpty()) {
++                    Card(
++                        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
++                        onClick = { showNotice = true },
++                        showIndication = true,
++                        insideMargin = PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 10.dp)
++                    ) {
++                        Column {
++                            Row(verticalAlignment = Alignment.CenterVertically) {
++                                Text(
++                                    text = "公告",
++                                    fontSize = 13.sp,
++                                    fontWeight = FontWeight.SemiBold,
++                                    color = cs.primary
++                                )
++                                Spacer(Modifier.weight(1f))
++                                Text(
++                                    text = "查看全文 ›",
++                                    fontSize = 12.sp,
++                                    color = cs.onSurfaceVariantSummary
++                                )
++                            }
++                            Text(
++                                text = notice,
++                                fontSize = 13.sp,
++                                color = cs.onSurface,
++                                maxLines = 3,
++                                overflow = TextOverflow.Ellipsis,
++                                modifier = Modifier.padding(top = 4.dp)
++                            )
++                        }
++                    }
++                }
++
 +                StatusCard(running, selected, prefs.whitelistMode(), mood, onToggleVpn)
  
                  SmallTitle(text = "统计")
                  InfoCard(blocked, allowed, selected)
-@@ -232,53 +249,65 @@
+@@ -229,56 +303,104 @@
+             }
+         }
+     }
++
++    // 公告全文弹窗
++    if (showNotice) {
++        OverlayDialog(
++            show = true,
++            title = "公告",
++            summary = "点空白处关闭",
++            onDismissRequest = { showNotice = false }
++        ) {
++            Column(
++                modifier = Modifier
++                    .fillMaxWidth()
++                    .overScrollVertical()
++                    .verticalScroll(rememberScrollState(), overscrollEffect = null)
++                    .heightIn(max = 420.dp)
++            ) {
++                Text(
++                    text = if (notice.isEmpty()) "暂无公告" else notice,
++                    fontSize = 14.sp,
++                    color = cs.onSurface,
++                    lineHeight = 22.sp
++                )
++                Spacer(Modifier.height(8.dp))
++                TextButton(
++                    text = "刷新公告",
++                    onClick = { refreshNotice() },
++                    modifier = Modifier.fillMaxWidth()
++                )
++                TextButton(
++                    text = "关闭",
++                    onClick = { showNotice = false },
++                    modifier = Modifier.fillMaxWidth()
++                )
++            }
++        }
++    }
  }
  
  @Composable
@@ -1538,7 +1652,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
                      )
                  }
              }
-@@ -319,8 +348,18 @@
+@@ -319,8 +441,18 @@
  @Composable
  private fun InfoCard(blocked: Long, allowed: Long, selected: Int) {
      Card(modifier = Modifier.fillMaxWidth()) {
@@ -2320,6 +2434,64 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +        return "导出失败：" + (t.message ?: t.javaClass.simpleName)
 +    }
 +}
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/NoticeFetcher.java shana219new/app/src/main/java/com/shana/tan/NoticeFetcher.java
+--- shana219/app/src/main/java/com/shana/tan/NoticeFetcher.java	1970-01-01 08:00:00.000000000 +0800
++++ shana219new/app/src/main/java/com/shana/tan/NoticeFetcher.java	2026-12-27 22:13:49.747029611 +0800
+@@ -0,0 +1,54 @@
++package com.shana.tan;
++
++/**
++ * 公告：从微云分享的公告笔记里拉文本（跟规则同一个抓取器），缓存在 Prefs 里。
++ * 笔记地址写死在下面，改公告只改笔记，不用重发版。
++ */
++public final class NoticeFetcher {
++
++    /** 公告笔记的分享链接。 */
++    public static final String URL = "https://share.weiyun.com/uPA70PgR";
++
++    private NoticeFetcher() {
++    }
++
++    /** 拉一次公告。text 为 null 就表示失败（沿用 RuleFetcher.Result）。 */
++    public static RuleFetcher.Result fetch() {
++        RuleFetcher.Result r = RuleFetcher.fetch(URL);
++        if (r.text != null) {
++            String c = clean(r.text);
++            if (c.length() == 0) {
++                r.text = null;
++                r.error = "公告是空的";
++            } else {
++                r.text = c;
++            }
++        }
++        return r;
++    }
++
++    /**
++     * 公告笔记里带着 notice:【公告】 / text: 这些字段名，显示给用户时去掉，只留正文。
++     */
++    public static String clean(String raw) {
++        if (raw == null) return "";
++        StringBuilder sb = new StringBuilder();
++        for (String line : raw.replace("\r", "").split("\n")) {
++            String t = line.trim();
++            String low = t.toLowerCase(java.util.Locale.US);
++            if (low.startsWith("notice:") || low.startsWith("notice：")) continue;
++            if (low.equals("text:") || low.equals("text：")) continue;
++            if (low.startsWith("text:") || low.startsWith("text：")) {
++                t = t.substring(t.indexOf(':') >= 0 ? t.indexOf(':') + 1 : 5).trim();
++                if (t.length() == 0) continue;
++                sb.append(t).append('\n');
++                continue;
++            }
++            sb.append(line).append('\n');
++        }
++        String out = sb.toString().trim();
++        // 分享页底部偶尔会带 "Loading..." 之类的水印
++        if (out.endsWith("Loading...")) out = out.substring(0, out.length() - "Loading...".length()).trim();
++        return out;
++    }
++}
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/OnboardingScreen.kt shana219new/app/src/main/java/com/shana/tan/OnboardingScreen.kt
 --- shana219/app/src/main/java/com/shana/tan/OnboardingScreen.kt	2026-12-24 22:51:31.000000000 +0800
 +++ shana219new/app/src/main/java/com/shana/tan/OnboardingScreen.kt	2026-12-24 23:21:52.998991988 +0800
@@ -2352,7 +2524,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
                      modifier = Modifier.padding(top = 6.dp)
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/Prefs.java shana219new/app/src/main/java/com/shana/tan/Prefs.java
 --- shana219/app/src/main/java/com/shana/tan/Prefs.java	2026-12-24 22:50:04.000000000 +0800
-+++ shana219new/app/src/main/java/com/shana/tan/Prefs.java	2026-12-25 04:41:00.638996405 +0800
++++ shana219new/app/src/main/java/com/shana/tan/Prefs.java	2026-12-27 22:13:55.379029608 +0800
 @@ -109,9 +109,9 @@
      }
  
@@ -2365,7 +2537,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
          return v;
      }
  
-@@ -167,4 +167,17 @@
+@@ -167,4 +167,36 @@
      public void setIslandAsked(boolean v) {
          sp.edit().putBoolean("island_asked", v).apply();
      }
@@ -2381,6 +2553,25 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +
 +    public void setIslandPos(int x, int y) {
 +        sp.edit().putInt("island_x", x).putInt("island_y", y).apply();
++    }
++
++    /** 公告正文（从公告笔记抓下来的纯文本）。 */
++    public String getNotice() {
++        String v = sp.getString("notice_text", "");
++        return v == null ? "" : v;
++    }
++
++    public void setNotice(String v) {
++        sp.edit().putString("notice_text", v == null ? "" : v).apply();
++    }
++
++    /** 公告上次抓取时间（毫秒）。 */
++    public long getNoticeAt() {
++        return sp.getLong("notice_at", 0L);
++    }
++
++    public void setNoticeAt(long v) {
++        sp.edit().putLong("notice_at", v).apply();
 +    }
  }
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/RuleManager.java shana219new/app/src/main/java/com/shana/tan/RuleManager.java
