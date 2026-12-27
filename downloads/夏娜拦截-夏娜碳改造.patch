@@ -1384,7 +1384,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +}
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/HomeScreen.kt shana219new/app/src/main/java/com/shana/tan/HomeScreen.kt
 --- shana219/app/src/main/java/com/shana/tan/HomeScreen.kt	2026-12-24 22:38:50.000000000 +0800
-+++ shana219new/app/src/main/java/com/shana/tan/HomeScreen.kt	2026-12-27 22:14:07.011029604 +0800
++++ shana219new/app/src/main/java/com/shana/tan/HomeScreen.kt	2026-12-27 22:44:19.839028912 +0800
 @@ -1,7 +1,10 @@
  package com.shana.tan
  
@@ -1429,7 +1429,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
      var dialogRules by remember { mutableStateOf<List<RuleSet>>(emptyList()) }
      var typePkgs by remember { mutableStateOf<Map<String, String?>>(emptyMap()) }
  
-@@ -80,9 +92,29 @@
+@@ -80,11 +92,33 @@
      val selected = prefs.getSelectedApps().size
      val blocked = LogStore.blockedCount()
      val allowed = LogStore.allowedCount()
@@ -1457,9 +1457,14 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +    }
 +
      val doFetch: () -> Unit = {
-         if (!syncing) {
+-        if (!syncing) {
++        if (prefs.customRulesEnabled()) {
++            toast(ctx, "已启用自定义规则，云端规则不生效（去「规则」页关掉）")
++        } else if (!syncing) {
              syncing = true
-@@ -92,6 +124,7 @@
+             scope.launch {
+                 val res = withContext(Dispatchers.IO) { RuleFetcher.fetchDefault() }
+@@ -92,6 +126,7 @@
                  if (res.text != null) {
                      val all = RuleParser.parseAll(res.text)
                      if (all.isEmpty()) toast(ctx, "云端没有解析到规则") else dialogRules = all
@@ -1467,7 +1472,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
                  } else {
                      toast(ctx, "获取失败：" + res.error)
                  }
-@@ -120,6 +153,13 @@
+@@ -120,6 +155,13 @@
                      modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
                      verticalAlignment = Alignment.CenterVertically
                  ) {
@@ -1481,7 +1486,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
                      Text(
                          text = "夏娜拦截",
                          fontSize = 22.sp,
-@@ -138,7 +178,41 @@
+@@ -138,7 +180,41 @@
                      )
                  }
  
@@ -1524,7 +1529,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
  
                  SmallTitle(text = "统计")
                  InfoCard(blocked, allowed, selected)
-@@ -229,56 +303,104 @@
+@@ -229,56 +305,104 @@
              }
          }
      }
@@ -1652,7 +1657,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
                      )
                  }
              }
-@@ -319,8 +441,18 @@
+@@ -319,8 +443,18 @@
  @Composable
  private fun InfoCard(blocked: Long, allowed: Long, selected: Int) {
      Card(modifier = Modifier.fillMaxWidth()) {
@@ -2285,8 +2290,16 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
              copy = new ArrayList<Listener>(LISTENERS);
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/LogsScreen.kt shana219new/app/src/main/java/com/shana/tan/LogsScreen.kt
 --- shana219/app/src/main/java/com/shana/tan/LogsScreen.kt	2026-12-24 22:39:07.000000000 +0800
-+++ shana219new/app/src/main/java/com/shana/tan/LogsScreen.kt	2026-12-26 17:33:01.779997164 +0800
-@@ -12,6 +12,7 @@
++++ shana219new/app/src/main/java/com/shana/tan/LogsScreen.kt	2026-12-27 22:44:19.839028912 +0800
+@@ -1,5 +1,7 @@
+ package com.shana.tan
+ 
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.rounded.ArrowBack
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.PaddingValues
+ import androidx.compose.foundation.layout.Row
+@@ -12,6 +14,7 @@
  import androidx.compose.foundation.lazy.LazyColumn
  import androidx.compose.foundation.lazy.items
  import androidx.compose.runtime.Composable
@@ -2294,7 +2307,13 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
  import androidx.compose.runtime.getValue
  import androidx.compose.runtime.mutableStateOf
  import androidx.compose.runtime.remember
-@@ -39,6 +40,11 @@
+@@ -35,10 +38,17 @@
+ import top.yukonga.miuix.kmp.basic.SmallTitle
+ import top.yukonga.miuix.kmp.basic.Text
+ import top.yukonga.miuix.kmp.basic.TextButton
++import top.yukonga.miuix.kmp.basic.Icon
++import top.yukonga.miuix.kmp.glass.GlassIconButton
+ import top.yukonga.miuix.kmp.glass.GlassTopAppBar
  import top.yukonga.miuix.kmp.theme.MiuixTheme
  import top.yukonga.miuix.kmp.utils.overScrollVertical
  import top.yukonga.miuix.kmp.utils.scrollEndHaptic
@@ -2306,7 +2325,14 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
  import java.text.SimpleDateFormat
  import java.util.Date
  import java.util.Locale
-@@ -52,9 +58,16 @@
+@@ -46,15 +56,22 @@
+ private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.CHINA)
+ 
+ @Composable
+-fun LogsScreen(tick: Int, bottomInnerPadding: Dp) {
++fun LogsScreen(tick: Int, bottomInnerPadding: Dp, onBack: (() -> Unit)? = null) {
+     val ctx = LocalContext.current
+     val scope = rememberCoroutineScope()
      val scrollBehavior = MiuixScrollBehavior()
      var filter by remember { mutableStateOf(0) }
      var refreshing by remember { mutableStateOf(false) }
@@ -2325,7 +2351,28 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
      val filtered = all.filter {
          filter == 0 || (filter == 1 && it.action == LogStore.ACTION_BLOCK) || (filter == 2 && it.action == LogStore.ACTION_ALLOW)
      }.reversed()
-@@ -77,7 +90,7 @@
+@@ -67,7 +84,19 @@
+                 title = "日志",
+                 scrollBehavior = scrollBehavior,
+                 backdrop = null,
+-                progressiveBlur = false
++                progressiveBlur = false,
++                navigationIcon = {
++                    if (onBack != null) {
++                        GlassIconButton(onClick = { onBack() }) {
++                            Icon(
++                                imageVector = Icons.Rounded.ArrowBack,
++                                contentDescription = "返回",
++                                tint = cs.onSurface,
++                                modifier = Modifier.size(24.dp)
++                            )
++                        }
++                    }
++                }
+             )
+         },
+         contentWindowInsets = WindowInsets(0)
+@@ -77,7 +106,7 @@
              onRefresh = {
                  if (!refreshing) {
                      refreshing = true
@@ -2334,7 +2381,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
                      scope.launch {
                          delay(400L)
                          refreshing = false
-@@ -117,9 +130,18 @@
+@@ -117,9 +146,18 @@
                                  color = cs.onSurface,
                                  modifier = Modifier.weight(1f)
                              )
@@ -2354,7 +2401,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
                              })
                          }
                      }
-@@ -171,7 +193,8 @@
+@@ -171,7 +209,8 @@
                  }
  
                  items(filtered) { e ->
@@ -2364,7 +2411,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
                  }
              }
          }
-@@ -179,7 +202,7 @@
+@@ -179,7 +218,7 @@
  }
  
  @Composable
@@ -2373,7 +2420,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
      val cs = MiuixTheme.colorScheme
      val blocked = e.action == LogStore.ACTION_BLOCK
      val color = if (blocked) cs.error else cs.primary
-@@ -198,8 +221,17 @@
+@@ -198,8 +237,17 @@
                  color = if (e.proto == "HTTPS") cs.primary else cs.onSurfaceVariantSummary,
                  modifier = Modifier.padding(start = 8.dp).weight(1f)
              )
@@ -2392,7 +2439,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
                  fontSize = 11.sp,
                  color = cs.onSurfaceVariantSummary
              )
-@@ -220,3 +252,41 @@
+@@ -220,3 +268,41 @@
          )
      }
  }
@@ -2524,7 +2571,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
                      modifier = Modifier.padding(top = 6.dp)
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/Prefs.java shana219new/app/src/main/java/com/shana/tan/Prefs.java
 --- shana219/app/src/main/java/com/shana/tan/Prefs.java	2026-12-24 22:50:04.000000000 +0800
-+++ shana219new/app/src/main/java/com/shana/tan/Prefs.java	2026-12-27 22:13:55.379029608 +0800
++++ shana219new/app/src/main/java/com/shana/tan/Prefs.java	2026-12-27 22:44:00.687028920 +0800
 @@ -109,9 +109,9 @@
      }
  
@@ -2537,7 +2584,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
          return v;
      }
  
-@@ -167,4 +167,36 @@
+@@ -167,4 +167,55 @@
      public void setIslandAsked(boolean v) {
          sp.edit().putBoolean("island_asked", v).apply();
      }
@@ -2565,6 +2612,25 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +        sp.edit().putString("notice_text", v == null ? "" : v).apply();
 +    }
 +
++    /** 自定义规则开关：开着的时候云端规则不再生效。 */
++    public boolean customRulesEnabled() {
++        return sp.getBoolean("custom_rules_on", false);
++    }
++
++    public void setCustomRulesEnabled(boolean v) {
++        sp.edit().putBoolean("custom_rules_on", v).apply();
++    }
++
++    /** 自定义规则文本（规则页那个框里写的）。 */
++    public String getCustomRules() {
++        String v = sp.getString("custom_rules", "");
++        return v == null ? "" : v;
++    }
++
++    public void setCustomRules(String v) {
++        sp.edit().putString("custom_rules", v == null ? "" : v).apply();
++    }
++
 +    /** 公告上次抓取时间（毫秒）。 */
 +    public long getNoticeAt() {
 +        return sp.getLong("notice_at", 0L);
@@ -2576,7 +2642,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
  }
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/RuleManager.java shana219new/app/src/main/java/com/shana/tan/RuleManager.java
 --- shana219/app/src/main/java/com/shana/tan/RuleManager.java	2026-12-24 20:11:38.000000000 +0800
-+++ shana219new/app/src/main/java/com/shana/tan/RuleManager.java	2026-12-26 21:15:04.040997593 +0800
++++ shana219new/app/src/main/java/com/shana/tan/RuleManager.java	2026-12-27 22:44:00.691028920 +0800
 @@ -6,19 +6,12 @@
  import java.util.Date;
  import java.util.Locale;
@@ -2601,7 +2667,22 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
      public interface Listener {
          void onRulesChanged();
      }
-@@ -72,7 +65,6 @@
+@@ -56,8 +49,13 @@
+         listeners.remove(l);
+     }
+ 
+-    /** 用最近一次同步的原始文本重建规则（App 启动时调用）。 */
++    /** 用最近一次同步的原始文本重建规则（App 启动时调用）；开了自定义规则就用自定义的。 */
+     public void reload() {
++        if (prefs.customRulesEnabled()) {
++            RuleSet pick = parseCustom(prefs.getCustomRules());
++            rules = pick != null ? pick : new RuleSet();
++            return;
++        }
+         String raw = prefs.getRuleRaw();
+         if (raw != null && raw.trim().length() > 0) {
+             java.util.List<RuleSet> all = RuleParser.parseAll(raw);
+@@ -72,21 +70,46 @@
              if (pick == null && !all.isEmpty()) pick = all.get(0);
              if (pick != null) {
                  pick.fetchedAt = prefs.getLastSync();
@@ -2609,15 +2690,50 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
                  rules = pick;
              }
          }
-@@ -82,7 +74,6 @@
+     }
+ 
+-    /** 保存并应用一份新规则。 */
++    /** 保存并应用一份云端规则（自定义规则开着的时候只记下来，不生效）。 */
      public void apply(RuleSet rs) {
          if (rs == null) rs = new RuleSet();
          rs.fetchedAt = System.currentTimeMillis();
 -        rs.compile();
-         rules = rs;
+-        rules = rs;
          prefs.setRuleRaw(rs.raw);
          prefs.setRuleName(rs.name);
-@@ -100,40 +91,4 @@
+         prefs.setLastSync(rs.fetchedAt);
++        if (!prefs.customRulesEnabled()) rules = rs;
++        fire();
++    }
++
++    private static RuleSet parseCustom(String raw) {
++        if (raw == null || raw.trim().length() == 0) return null;
++        java.util.List<RuleSet> all = RuleParser.parseAll(raw);
++        return all.isEmpty() ? null : all.get(0);
++    }
++
++    /** 保存并应用「自定义规则」文本；文本解析不出东西返回 false（不生效）。 */
++    public boolean applyCustom(String raw) {
++        String t = raw == null ? "" : raw;
++        prefs.setCustomRules(t);
++        RuleSet pick = parseCustom(t);
++        if (pick == null) return false;
++        pick.fetchedAt = System.currentTimeMillis();
++        rules = pick;
++        fire();
++        return true;
++    }
++
++    /** 现在生效的是不是自定义规则。 */
++    public boolean isCustom() {
++        return prefs.customRulesEnabled();
++    }
++
++    private void fire() {
+         for (Listener l : listeners) {
+             try {
+                 l.onRulesChanged();
+@@ -100,40 +123,4 @@
          if (t <= 0) return "未同步";
          return new SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(new Date(t));
      }
@@ -3304,10 +3420,191 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +        return "RuleSet{" + name + ", hosts=" + hosts.size() + "}";
      }
  }
+diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/RulesScreen.kt shana219new/app/src/main/java/com/shana/tan/RulesScreen.kt
+--- shana219/app/src/main/java/com/shana/tan/RulesScreen.kt	1970-01-01 08:00:00.000000000 +0800
++++ shana219new/app/src/main/java/com/shana/tan/RulesScreen.kt	2026-12-27 22:44:13.923028915 +0800
+@@ -0,0 +1,157 @@
++package com.shana.tan
++
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.PaddingValues
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.WindowInsets
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.lazy.LazyColumn
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.input.nestedscroll.nestedScroll
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.unit.Dp
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import top.yukonga.miuix.kmp.basic.Card
++import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
++import top.yukonga.miuix.kmp.basic.Scaffold
++import top.yukonga.miuix.kmp.basic.SmallTitle
++import top.yukonga.miuix.kmp.basic.Text
++import top.yukonga.miuix.kmp.basic.TextButton
++import top.yukonga.miuix.kmp.basic.TextField
++import top.yukonga.miuix.kmp.glass.GlassTopAppBar
++import top.yukonga.miuix.kmp.preference.SwitchPreference
++import top.yukonga.miuix.kmp.theme.MiuixTheme
++import top.yukonga.miuix.kmp.utils.overScrollVertical
++import top.yukonga.miuix.kmp.utils.scrollEndHaptic
++
++/**
++ * 规则页：自定义规则。
++ * 开启「启用自定义规则」后，云端规则不再生效，只用这里写的文本。
++ */
++@Composable
++fun RulesScreen(bottomInnerPadding: Dp) {
++    val ctx = LocalContext.current
++    val prefs = remember { Prefs(ctx) }
++    val rm = RuleManager.get(ctx)
++    val cs = MiuixTheme.colorScheme
++    val scrollBehavior = MiuixScrollBehavior()
++
++    var customOn by remember { mutableStateOf(prefs.customRulesEnabled()) }
++    // 第一次打开：框里先放当前云规则（或上次的自定义），方便直接改
++    var text by remember {
++        mutableStateOf(prefs.getCustomRules().ifEmpty { prefs.getRuleRaw() })
++    }
++    var cur by remember { mutableStateOf(rm.rules().countText()) }
++
++    Scaffold(
++        topBar = {
++            GlassTopAppBar(
++                title = "规则",
++                scrollBehavior = scrollBehavior,
++                backdrop = null,
++                progressiveBlur = false
++            )
++        },
++        contentWindowInsets = WindowInsets(0)
++    ) { innerPadding ->
++        LazyColumn(
++            modifier = Modifier
++                .fillMaxSize()
++                .scrollEndHaptic()
++                .overScrollVertical()
++                .nestedScroll(scrollBehavior.nestedScrollConnection)
++                .padding(horizontal = 12.dp),
++            contentPadding = PaddingValues(
++                top = innerPadding.calculateTopPadding() + 12.dp,
++                bottom = bottomInnerPadding + 12.dp
++            ),
++            verticalArrangement = Arrangement.spacedBy(12.dp),
++            overscrollEffect = null
++        ) {
++            item {
++                Card(modifier = Modifier.fillMaxWidth()) {
++                    SwitchPreference(
++                        title = "启用自定义规则",
++                        summary = "开着：只用下面的自定义规则，云端规则不再生效；关了：用「云端获取」的规则",
++                        checked = customOn,
++                        onCheckedChange = { on ->
++                            customOn = on
++                            prefs.setCustomRulesEnabled(on)
++                            if (on) {
++                                val ok = rm.applyCustom(text)
++                                cur = rm.rules().countText()
++                                toast(ctx, if (ok) "已启用自定义规则 · " + cur else "自定义规则是空的，先在下面写")
++                            } else {
++                                rm.reload()
++                                cur = rm.rules().countText()
++                                toast(ctx, "已关闭自定义规则，改用云端规则 · " + cur)
++                            }
++                        }
++                    )
++                }
++            }
++
++            item { SmallTitle(text = "自定义规则") }
++
++            item {
++                Card(modifier = Modifier.fillMaxWidth()) {
++                    Column(modifier = Modifier.padding(12.dp)) {
++                        Text(
++                            text = "跟云规则一样的写法：name: / ip: / port: / domain:  一行一条。写完点「保存并应用」。",
++                            fontSize = 12.sp,
++                            color = cs.onSurfaceVariantSummary
++                        )
++                        Spacer(Modifier.height(8.dp))
++                        TextField(
++                            value = text,
++                            onValueChange = { text = it },
++                            label = "自定义规则",
++                            singleLine = false,
++                            minLines = 8,
++                            maxLines = 18,
++                            modifier = Modifier.fillMaxWidth()
++                        )
++                        Spacer(Modifier.height(4.dp))
++                        Row(verticalAlignment = Alignment.CenterVertically) {
++                            TextButton(
++                                text = "保存并应用",
++                                onClick = {
++                                    prefs.setCustomRules(text)
++                                    val ok = rm.applyCustom(text)
++                                    cur = rm.rules().countText()
++                                    toast(ctx, if (ok) "已保存并应用 · " + cur else "没解析出规则，检查写法")
++                                }
++                            )
++                            TextButton(
++                                text = "清空",
++                                onClick = {
++                                    text = ""
++                                    prefs.setCustomRules("")
++                                }
++                            )
++                        }
++                        Text(
++                            text = "当前生效：" + cur + (if (customOn) "（自定义）" else "（云端）"),
++                            fontSize = 12.sp,
++                            fontWeight = FontWeight.Medium,
++                            color = cs.onSurfaceVariantSummary
++                        )
++                    }
++                }
++            }
++        }
++    }
++}
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/SettingsScreen.kt shana219new/app/src/main/java/com/shana/tan/SettingsScreen.kt
 --- shana219/app/src/main/java/com/shana/tan/SettingsScreen.kt	2026-12-24 22:50:11.000000000 +0800
-+++ shana219new/app/src/main/java/com/shana/tan/SettingsScreen.kt	2026-12-26 21:15:04.040997593 +0800
-@@ -61,7 +61,7 @@
++++ shana219new/app/src/main/java/com/shana/tan/SettingsScreen.kt	2026-12-27 22:44:19.839028912 +0800
+@@ -44,6 +44,7 @@
+     var logAllow by remember { mutableStateOf(prefs.logAllow()) }
+     var islandOn by remember { mutableStateOf(prefs.islandEnabled()) }
+     var overlayOn by remember { mutableStateOf(FloatingIsland.canShow(ctx)) }
++    var showLogs by remember { mutableStateOf(false) }
+ 
+     // 从系统页回来立刻刷新授权状态
+     LaunchedEffect(Unit) {
+@@ -53,6 +54,11 @@
+         }
+     }
+ 
++    if (showLogs) {
++        LogsScreen(0, bottomInnerPadding, onBack = { showLogs = false })
++        return
++    }
++
+     val overlayLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+         overlayOn = FloatingIsland.canShow(ctx)
+         if (overlayOn) {
+@@ -61,7 +67,7 @@
              IslandManager.get(ctx).showIfPossible()
          } else {
              islandOn = prefs.islandEnabled()
@@ -3316,7 +3613,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
          }
      }
  
-@@ -103,7 +103,7 @@
+@@ -103,7 +109,7 @@
                      )
                      SwitchPreference(
                          title = "白名单模式",
@@ -3325,7 +3622,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
                          checked = whitelist,
                          onCheckedChange = {
                              whitelist = it
-@@ -125,11 +125,11 @@
+@@ -125,11 +131,11 @@
              item {
                  Card(modifier = Modifier.fillMaxWidth()) {
                      SwitchPreference(
@@ -3340,7 +3637,17 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
                          },
                          checked = islandOn,
                          onCheckedChange = { want ->
-@@ -167,7 +167,7 @@
+@@ -162,12 +168,17 @@
+             item {
+                 Card(modifier = Modifier.fillMaxWidth()) {
+                     ArrowPreference(
++                        title = "日志",
++                        summary = "查看拦截 / 放行记录，可导出 txt",
++                        onClick = { showLogs = true }
++                    )
++                    ArrowPreference(
+                         title = "版本",
+                         summary = appVersion(ctx) + " · com.shana.tan"
                      )
                      ArrowPreference(
                          title = "关于",
@@ -3351,11 +3658,21 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
              }
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/ShanaApp.kt shana219new/app/src/main/java/com/shana/tan/ShanaApp.kt
 --- shana219/app/src/main/java/com/shana/tan/ShanaApp.kt	2026-12-24 22:50:11.000000000 +0800
-+++ shana219new/app/src/main/java/com/shana/tan/ShanaApp.kt	2026-12-25 00:08:53.718990912 +0800
-@@ -56,6 +56,16 @@
++++ shana219new/app/src/main/java/com/shana/tan/ShanaApp.kt	2026-12-27 22:44:19.835028912 +0800
+@@ -45,7 +45,7 @@
+ import top.yukonga.miuix.kmp.icon.MiuixIcons
+ import top.yukonga.miuix.kmp.icon.symbol.AppSettings
+ import top.yukonga.miuix.kmp.icon.symbol.HomeScreen
+-import top.yukonga.miuix.kmp.icon.symbol.OuterScreenApps
++import top.yukonga.miuix.kmp.icon.symbol.Blocklist
+ import top.yukonga.miuix.kmp.icon.symbol.PrivacySecurity
+ import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
+ import top.yukonga.miuix.kmp.symbol.SymbolWeights
+@@ -56,7 +56,17 @@
      Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
  }
  
+-private val TAB_LABELS = listOf("主页", "应用", "日志", "设置")
 +/** 夏娜碳状态（Compose 可观察）：主循环每秒刷一次，主页文字跟着变。 */
 +object MoodState {
 +    var level by mutableIntStateOf(ShanaMood.SLEEP)
@@ -3366,9 +3683,10 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +    }
 +}
 +
- private val TAB_LABELS = listOf("主页", "应用", "日志", "设置")
++private val TAB_LABELS = listOf("主页", "应用", "规则", "设置")
  
  @Composable
+ fun ShanaRoot() {
 @@ -77,8 +87,10 @@
      var tick by remember { mutableIntStateOf(0) }
  
@@ -3380,6 +3698,24 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
              tick++
          }
      }
+@@ -115,7 +127,7 @@
+     val icons = listOf(
+         MiuixIcons.Symbol.HomeScreen.toImageVector(),
+         MiuixIcons.Symbol.PrivacySecurity.toImageVector(),
+-        MiuixIcons.Symbol.OuterScreenApps.toImageVector(weight = SymbolWeights.Max),
++        MiuixIcons.Symbol.Blocklist.toImageVector(weight = SymbolWeights.Max),
+         MiuixIcons.Symbol.AppSettings.toImageVector(),
+     )
+     val items = TAB_LABELS.mapIndexed { i, label -> GlassNavigationItem(icon = icons[i], label = label) }
+@@ -185,7 +197,7 @@
+     when (tab) {
+         0 -> HomeScreen(tick, bottomPad, onToggleVpn)
+         1 -> AppsScreen(bottomPad)
+-        2 -> LogsScreen(tick, bottomPad)
++        2 -> RulesScreen(bottomPad)
+         else -> SettingsScreen(bottomPad)
+     }
+ }
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/ShanaMood.java shana219new/app/src/main/java/com/shana/tan/ShanaMood.java
 --- shana219/app/src/main/java/com/shana/tan/ShanaMood.java	1970-01-01 08:00:00.000000000 +0800
 +++ shana219new/app/src/main/java/com/shana/tan/ShanaMood.java	2026-12-24 23:21:08.394992005 +0800
