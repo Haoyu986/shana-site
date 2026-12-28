@@ -2351,7 +2351,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
              copy = new ArrayList<Listener>(LISTENERS);
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/LogsScreen.kt shana219new/app/src/main/java/com/shana/tan/LogsScreen.kt
 --- shana219/app/src/main/java/com/shana/tan/LogsScreen.kt	2026-12-24 22:39:07.000000000 +0800
-+++ shana219new/app/src/main/java/com/shana/tan/LogsScreen.kt	2026-12-28 17:47:26.598004201 +0800
++++ shana219new/app/src/main/java/com/shana/tan/LogsScreen.kt	2026-12-29 04:43:42.587997136 +0800
 @@ -1,5 +1,7 @@
  package com.shana.tan
  
@@ -2481,7 +2481,14 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
      val cs = MiuixTheme.colorScheme
      val blocked = e.action == LogStore.ACTION_BLOCK
      val color = if (blocked) cs.error else cs.primary
-@@ -198,14 +237,24 @@
+@@ -192,20 +231,30 @@
+                 color = color
+             )
+             Text(
+-                text = if (e.proto == "HTTPS") "HTTPS · 已解密" else e.proto,
++                text = e.proto,
+                 fontSize = 11.sp,
+                 fontWeight = if (e.proto == "HTTPS") FontWeight.Medium else FontWeight.Normal,
                  color = if (e.proto == "HTTPS") cs.primary else cs.onSurfaceVariantSummary,
                  modifier = Modifier.padding(start = 8.dp).weight(1f)
              )
@@ -4227,7 +4234,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
              try {
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/VpnEngine.java shana219new/app/src/main/java/com/shana/tan/VpnEngine.java
 --- shana219/app/src/main/java/com/shana/tan/VpnEngine.java	2026-12-24 21:46:36.000000000 +0800
-+++ shana219new/app/src/main/java/com/shana/tan/VpnEngine.java	2026-12-28 17:47:18.362004204 +0800
++++ shana219new/app/src/main/java/com/shana/tan/VpnEngine.java	2026-12-29 04:43:42.587997136 +0800
 @@ -444,6 +444,36 @@
  
      // ---------------------------------------------------------------- TCP
@@ -4301,7 +4308,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
              openChannel(ns);
              return;
          }
-@@ -508,34 +533,6 @@
+@@ -508,38 +533,11 @@
  
          if (payloadLen > 0 && seq == s.rcvNext) {
              if (s.outboxBytes > MAX_OUTBOX_BYTES) return; // 下游写不动，先不回 ACK，等对端重传
@@ -4336,7 +4343,46 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
              byte[] data = Arrays.copyOfRange(p, payloadOff, payloadOff + payloadLen);
              s.rcvNext = (s.rcvNext + payloadLen) & 0xFFFFFFFFL;
              enqueueUp(s, data);
-@@ -807,55 +804,51 @@
+             sendAck(s);
++            sniffTls(s, data);
+         } else if (payloadLen > 0) {
+             // 重传或乱序：只补 ACK
+             sendAck(s);
+@@ -557,6 +555,33 @@
+         }
+     }
+ 
++    /** 从客户端的第一个数据包里认 TLS SNI（或 HTTP Host），认到就补一条 HTTPS 日志。 */
++    private void sniffTls(final TcpSession s, byte[] data) {
++        if (s.sniffDone) return;
++        try {
++            if (s.sniffBuf == null) s.sniffBuf = new byte[2048];
++            int n = Math.min(data.length, s.sniffBuf.length - s.sniffLen);
++            if (n > 0) {
++                System.arraycopy(data, 0, s.sniffBuf, s.sniffLen, n);
++                s.sniffLen += n;
++            }
++            String host = Sniffer.tlsSni(s.sniffBuf, s.sniffLen);
++            boolean tls = host != null;
++            if (host == null) host = Sniffer.httpHost(s.sniffBuf, s.sniffLen);
++            if (host == null) {
++                if (s.sniffLen >= s.sniffBuf.length) s.sniffDone = true;
++                return;
++            }
++            s.sniffDone = true;
++            s.domain = host;
++            if (prefs.logAllow()) {
++                log(false, tls ? "HTTPS" : "HTTP", s.remoteAddr, s.remotePort, s.clientPort,
++                        host, s.app, "放行");
++            }
++        } catch (Throwable ignore) {
++        }
++    }
++
+     private void enqueueUp(final TcpSession s, byte[] data) {
+         synchronized (s.outbox) {
+             s.outbox.addLast(ByteBuffer.wrap(data));
+@@ -807,55 +832,51 @@
              int alen = v6 ? 16 : 4;
              byte[] src = Arrays.copyOfRange(ip, srcOff, srcOff + alen);
              byte[] dst = Arrays.copyOfRange(ip, dstOff, dstOff + alen);
@@ -4430,7 +4476,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
                      return;
                  }
              }
-@@ -881,8 +874,8 @@
+@@ -881,8 +902,8 @@
                  });
                  s = ns;
                  if (prefs.logAllow()) {
@@ -4441,7 +4487,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
                  }
              } catch (Throwable t) {
                  return;
-@@ -946,9 +939,9 @@
+@@ -946,9 +967,9 @@
  
      // ---------------------------------------------------------------- 工具
  
@@ -4453,6 +4499,14 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
      }
  
      private String resolveApp(int proto, byte[] src, int sport, byte[] dst, int dport) {
+@@ -1015,6 +1036,7 @@
+         /** 嗅探缓冲延迟到第一个数据包再分配。 */
+         byte[] sniffBuf;
+         int sniffLen = 0;
++        boolean sniffDone;
+         long lastActive = System.currentTimeMillis();
+         /** 已登记等待 OP_WRITE（去重，同一会话只排一次队）。 */
+         volatile boolean writeArmed;
 Binary files shana219/app/src/main/res/drawable-nodpi/shana_avatar.png and shana219new/app/src/main/res/drawable-nodpi/shana_avatar.png differ
 Binary files shana219/app/src/main/res/drawable-nodpi/shana_card_bg.jpg and shana219new/app/src/main/res/drawable-nodpi/shana_card_bg.jpg differ
 Binary files shana219/app/src/main/res/drawable-nodpi/shana_info_bg.jpg and shana219new/app/src/main/res/drawable-nodpi/shana_info_bg.jpg differ
