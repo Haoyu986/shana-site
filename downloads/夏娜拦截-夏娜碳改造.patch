@@ -4234,8 +4234,59 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
              try {
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/VpnEngine.java shana219new/app/src/main/java/com/shana/tan/VpnEngine.java
 --- shana219/app/src/main/java/com/shana/tan/VpnEngine.java	2026-12-24 21:46:36.000000000 +0800
-+++ shana219new/app/src/main/java/com/shana/tan/VpnEngine.java	2026-12-29 04:43:42.587997136 +0800
-@@ -444,6 +444,36 @@
++++ shana219new/app/src/main/java/com/shana/tan/VpnEngine.java	2026-12-29 04:53:32.075996912 +0800
+@@ -356,9 +356,7 @@
+                 break;
+             }
+         }
+-        if (nh == PROTO_TCP || nh == PROTO_UDP) {
+-            dispatch(nh, p, off, len, true, p, 8, 24);
+-        }
++        dispatch(nh, p, off, len, true, p, 8, 24);
+     }
+ 
+     /** 正常路径：L4 还在读缓冲里，用偏移引用，不复制。 */
+@@ -366,6 +364,39 @@
+         if (end <= off) return;
+         if (proto == PROTO_TCP) handleTcp(p, off, end, v6, ip, srcOff, dstOff);
+         else if (proto == PROTO_UDP) handleUdp(p, off, end, v6, ip, srcOff, dstOff);
++        else handleOther(proto, v6, ip, srcOff, dstOff);
++    }
++
++    /** 兜底记录用的去重表：同一个「不认识的流」60 秒只记一条。 */
++    private final Map<String, Long> unknownLogged = new ConcurrentHashMap<String, Long>();
++
++    /** 认不出来/兜底的流量也记一条日志（照样受「记录放行日志」开关管）。 */
++    private void logUnrecognized(String proto, byte[] dst, int port, int sport, String reason) {
++        try {
++            long now = System.currentTimeMillis();
++            String k = proto + "|" + host(dst) + "|" + port + "|" + sport;
++            Long last = unknownLogged.get(k);
++            if (last != null && now - last < 60000L) return;
++            unknownLogged.put(k, now);
++            if (unknownLogged.size() > 1024) unknownLogged.clear();
++            if (prefs.logAllow()) {
++                log(false, proto, dst, port, sport, DnsUtil.lookupDomain(host(dst)), "", reason);
++            }
++        } catch (Throwable ignore) {
++        }
++    }
++
++    /** 非 TCP/UDP 的协议（ICMP、IGMP、……）：不转发，但必须记录。 */
++    private void handleOther(int proto, boolean v6, byte[] ip, int srcOff, int dstOff) {
++        try {
++            int alen = v6 ? 16 : 4;
++            byte[] dst = Arrays.copyOfRange(ip, dstOff, dstOff + alen);
++            String name;
++            if (proto == 1 || proto == 58) name = "ICMP";
++            else name = (v6 ? "IP6-" : "IP-") + proto;
++            logUnrecognized(name, dst, 0, 0, "非 TCP/UDP 流量");
++        } catch (Throwable ignore) {
++        }
+     }
+ 
+     /** 分片重组后的 L4 是单独数组，地址另给。 */
+@@ -444,6 +475,36 @@
  
      // ---------------------------------------------------------------- TCP
  
@@ -4272,7 +4323,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
      private void handleTcp(byte[] p, int off, int end, boolean v6, byte[] ip, int srcOff, int dstOff) {
          if (end - off < 20) return;
          int sport = PacketUtil.u16(p, off);
-@@ -470,9 +500,12 @@
+@@ -470,9 +531,12 @@
              int alen = v6 ? 16 : 4;
              byte[] src = Arrays.copyOfRange(ip, srcOff, srcOff + alen);
              byte[] dst = Arrays.copyOfRange(ip, dstOff, dstOff + alen);
@@ -4288,7 +4339,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
                  sendRst(v6, src, dst, sport, dport, seq + 1);
                  return;
              }
-@@ -481,17 +514,9 @@
+@@ -481,23 +545,26 @@
              ns.sndNext = random.nextInt() & 0xFFFFFFFFL;
              ns.peerAck = ns.sndNext;
              ns.app = resolveApp(PROTO_TCP, src, sport, dst, dport);
@@ -4308,7 +4359,26 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
              openChannel(ns);
              return;
          }
-@@ -508,38 +533,11 @@
+ 
+-        if (s == null) return; // 不认识的连接，忽略
+-        if (s.closed) return;
++        if (s == null) {
++            // 没见到 SYN 的连接（VPN 开启前就established 的）：不转发，但也要记一条
++            int alen2 = v6 ? 16 : 4;
++            byte[] dst2 = Arrays.copyOfRange(ip, dstOff, dstOff + alen2);
++            logUnrecognized("TCP", dst2, dport, sport, "未知 TCP 连接（没见到 SYN）");
++            return;
++        }
++        if (s.closed) {
++            int alen3 = v6 ? 16 : 4;
++            byte[] dst3 = Arrays.copyOfRange(ip, dstOff, dstOff + alen3);
++            logUnrecognized("TCP", dst3, dport, sport, "连接已关闭后的包");
++            return;
++        }
+ 
+         s.lastActive = System.currentTimeMillis();
+         if (rst) {
+@@ -508,38 +575,11 @@
  
          if (payloadLen > 0 && seq == s.rcvNext) {
              if (s.outboxBytes > MAX_OUTBOX_BYTES) return; // 下游写不动，先不回 ACK，等对端重传
@@ -4348,7 +4418,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
          } else if (payloadLen > 0) {
              // 重传或乱序：只补 ACK
              sendAck(s);
-@@ -557,6 +555,33 @@
+@@ -557,6 +597,33 @@
          }
      }
  
@@ -4382,7 +4452,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
      private void enqueueUp(final TcpSession s, byte[] data) {
          synchronized (s.outbox) {
              s.outbox.addLast(ByteBuffer.wrap(data));
-@@ -807,55 +832,51 @@
+@@ -807,55 +874,51 @@
              int alen = v6 ? 16 : 4;
              byte[] src = Arrays.copyOfRange(ip, srcOff, srcOff + alen);
              byte[] dst = Arrays.copyOfRange(ip, dstOff, dstOff + alen);
@@ -4476,7 +4546,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
                      return;
                  }
              }
-@@ -881,8 +902,8 @@
+@@ -881,8 +944,8 @@
                  });
                  s = ns;
                  if (prefs.logAllow()) {
@@ -4487,7 +4557,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
                  }
              } catch (Throwable t) {
                  return;
-@@ -946,9 +967,9 @@
+@@ -946,9 +1009,9 @@
  
      // ---------------------------------------------------------------- 工具
  
@@ -4499,7 +4569,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
      }
  
      private String resolveApp(int proto, byte[] src, int sport, byte[] dst, int dport) {
-@@ -1015,6 +1036,7 @@
+@@ -1015,6 +1078,7 @@
          /** 嗅探缓冲延迟到第一个数据包再分配。 */
          byte[] sniffBuf;
          int sniffLen = 0;
