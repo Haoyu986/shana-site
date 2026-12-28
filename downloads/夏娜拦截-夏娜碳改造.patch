@@ -2210,7 +2210,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
  }
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/LogStore.java shana219new/app/src/main/java/com/shana/tan/LogStore.java
 --- shana219/app/src/main/java/com/shana/tan/LogStore.java	2026-12-24 20:11:38.000000000 +0800
-+++ shana219new/app/src/main/java/com/shana/tan/LogStore.java	2026-12-25 04:40:53.830996407 +0800
++++ shana219new/app/src/main/java/com/shana/tan/LogStore.java	2026-12-28 17:47:18.358004204 +0800
 @@ -6,9 +6,10 @@
  import android.os.Handler;
  import android.os.Looper;
@@ -2223,7 +2223,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
  import java.util.List;
  import java.util.Map;
  
-@@ -19,7 +20,7 @@
+@@ -19,14 +20,17 @@
      public static final int ACTION_ALLOW = 1;
  
      public static final class Entry {
@@ -2232,7 +2232,9 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
          public int action;
          public String proto;
          public String ip;
-@@ -27,6 +28,8 @@
+-        public int port;
++        public int port;            // 目标端口
++        public int sport;           // 本地（源）端口 —— 我们 VPN 虚拟 IP 后面那个
          public String domain;
          public String app;
          public String reason;
@@ -2241,7 +2243,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
      }
  
      public interface Listener {
-@@ -34,11 +37,13 @@
+@@ -34,11 +38,13 @@
      }
  
      private static final Object LOCK = new Object();
@@ -2257,7 +2259,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
      private static volatile long sBlockedCount = 0;
      private static volatile long sAllowedCount = 0;
      private static PackageManager sPm;
-@@ -51,9 +56,18 @@
+@@ -51,9 +57,18 @@
      }
  
      public static void setLimit(int limit) {
@@ -2278,7 +2280,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
          }
      }
  
-@@ -71,7 +85,7 @@
+@@ -71,7 +86,7 @@
  
      public static List<Entry> snapshot() {
          synchronized (LOCK) {
@@ -2287,7 +2289,12 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
          }
      }
  
-@@ -100,20 +114,41 @@
+@@ -96,24 +111,47 @@
+         return sAllowedCount;
+     }
+ 
+-    public static void log(boolean blocked, String proto, String ip, int port,
++    public static void log(boolean blocked, String proto, String ip, int port, int sport,
                             String domain, String app, String reason) {
          if (blocked) sBlockedCount++;
          else sAllowedCount++;
@@ -2302,7 +2309,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 -        e.reason = reason == null ? "" : reason;
 +        final long now = System.currentTimeMillis();
 +        final String key = (blocked ? "B|" : "A|") + (proto == null ? "" : proto) + "|"
-+                + (ip == null ? "" : ip) + "|" + port + "|"
++                + (ip == null ? "" : ip) + "|" + port + "|" + sport + "|"
 +                + (domain == null ? "" : domain) + "|" + (app == null ? "" : app);
 +        final String rs = reason == null ? "" : reason;
  
@@ -2317,6 +2324,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +                old.count++;
 +                old.time = now;
 +                old.reason = rs;
++                old.sport = sport;
 +                e = old;
 +            } else {
 +                e = new Entry();
@@ -2325,6 +2333,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +                e.proto = proto == null ? "" : proto;
 +                e.ip = ip == null ? "" : ip;
 +                e.port = port;
++                e.sport = sport;
 +                e.domain = domain == null ? "" : domain;
 +                e.app = app == null ? "" : app;
 +                e.reason = rs;
@@ -2342,7 +2351,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
              copy = new ArrayList<Listener>(LISTENERS);
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/LogsScreen.kt shana219new/app/src/main/java/com/shana/tan/LogsScreen.kt
 --- shana219/app/src/main/java/com/shana/tan/LogsScreen.kt	2026-12-24 22:39:07.000000000 +0800
-+++ shana219new/app/src/main/java/com/shana/tan/LogsScreen.kt	2026-12-27 22:44:19.839028912 +0800
++++ shana219new/app/src/main/java/com/shana/tan/LogsScreen.kt	2026-12-28 17:47:26.598004201 +0800
 @@ -1,5 +1,7 @@
  package com.shana.tan
  
@@ -2472,7 +2481,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
      val cs = MiuixTheme.colorScheme
      val blocked = e.action == LogStore.ACTION_BLOCK
      val color = if (blocked) cs.error else cs.primary
-@@ -198,8 +237,17 @@
+@@ -198,14 +237,24 @@
                  color = if (e.proto == "HTTPS") cs.primary else cs.onSurfaceVariantSummary,
                  modifier = Modifier.padding(start = 8.dp).weight(1f)
              )
@@ -2491,7 +2500,15 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
                  fontSize = 11.sp,
                  color = cs.onSurfaceVariantSummary
              )
-@@ -220,3 +268,41 @@
+         }
+         Text(
+-            text = if (e.domain.isNullOrEmpty()) "${e.ip}:${e.port}" else "${e.domain}  ·  ${e.ip}:${e.port}",
++            text = (if (e.domain.isNullOrEmpty()) "${e.ip}:${e.port}" else "${e.domain}  ·  ${e.ip}:${e.port}")
++                + (if (e.sport > 0) "  ·  本地 ${e.sport}" else ""),
+             fontSize = 13.sp,
+             color = cs.onSurface,
+             maxLines = 1,
+@@ -220,3 +269,42 @@
          )
      }
  }
@@ -2506,7 +2523,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +        val sb = StringBuilder()
 +        sb.append("# 夏娜拦截 连接日志  导出时间 ").append(fullFmt.format(Date())).append("\n")
 +        sb.append("# 共 ").append(list.size).append(" 条（同一条连接合并成一行，次数见「次数」列）\n")
-+        sb.append("# 时间\t动作\t协议\t域名\t目标IP\t目标端口\t应用\t次数\t原因\n")
++        sb.append("# 时间\t动作\t协议\t域名\t目标IP\t目标端口\t本地端口\t应用\t次数\t原因\n")
 +        for (e in list) {
 +            sb.append(fullFmt.format(Date(e.time))).append('\t')
 +                .append(if (e.action == LogStore.ACTION_BLOCK) "拦截" else "放行").append('\t')
@@ -2514,6 +2531,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +                .append(e.domain ?: "").append('\t')
 +                .append(e.ip ?: "").append('\t')
 +                .append(e.port).append('\t')
++                .append(e.sport).append('\t')
 +                .append(e.app ?: "").append('\t')
 +                .append(e.count).append('\t')
 +                .append(e.reason ?: "").append('\n')
@@ -3500,7 +3518,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
  }
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/RulesScreen.kt shana219new/app/src/main/java/com/shana/tan/RulesScreen.kt
 --- shana219/app/src/main/java/com/shana/tan/RulesScreen.kt	1970-01-01 08:00:00.000000000 +0800
-+++ shana219new/app/src/main/java/com/shana/tan/RulesScreen.kt	2026-12-27 23:37:26.431027697 +0800
++++ shana219new/app/src/main/java/com/shana/tan/RulesScreen.kt	2026-12-28 17:47:26.598004201 +0800
 @@ -0,0 +1,351 @@
 +package com.shana.tan
 +
@@ -3719,7 +3737,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +                                    Ex("8060 - 8070", "区间两头带空格也认"),
 +                                    Ex("80,443", "一行多个：逗号或空格分开都行")
 +                                ),
-+                                note = "命中就对所有 IP 生效：TCP 回 RST、UDP 丢包。"
++                                note = "命中就对所有 IP 生效：TCP 回 RST、UDP 丢包。目标端口和「本地端口」（日志里 本地 N 那个，VPN 虚拟 IP 后面的源端口）命中都算。"
 +                            )
 +                        }
 +                    }
@@ -4209,8 +4227,8 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
              try {
 diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/shana/tan/VpnEngine.java shana219new/app/src/main/java/com/shana/tan/VpnEngine.java
 --- shana219/app/src/main/java/com/shana/tan/VpnEngine.java	2026-12-24 21:46:36.000000000 +0800
-+++ shana219new/app/src/main/java/com/shana/tan/VpnEngine.java	2026-12-26 21:14:53.984997597 +0800
-@@ -444,6 +444,33 @@
++++ shana219new/app/src/main/java/com/shana/tan/VpnEngine.java	2026-12-28 17:47:18.362004204 +0800
+@@ -444,6 +444,36 @@
  
      // ---------------------------------------------------------------- TCP
  
@@ -4220,9 +4238,10 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +     *  - 黑名单：IP 命中或端口命中就拦；
 +     *  - 白名单：命中的放行（域名在 hosts 表里也算命中），没命中的一律拦。
 +     */
-+    private boolean isBlocked(RuleSet rs, byte[] dst, String hname, int port) {
++    private boolean isBlocked(RuleSet rs, byte[] dst, String hname, int port, int sport) {
 +        boolean wl = prefs.whitelistMode();
-+        boolean hit = rs.ipPort.matchesIp(dst) || rs.ipPort.matchesPort(port);
++        // 端口规则：目标端口命中，或者「本地端口」（我们 VPN 虚拟 IP 后面那个）命中，都算
++        boolean hit = rs.ipPort.matchesIp(dst) || rs.ipPort.matchesPort(port) || rs.ipPort.matchesPort(sport);
 +        if (!wl) return hit;
 +        if (hit) return false;
 +        if (hname != null
@@ -4233,18 +4252,20 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +    }
 +
 +    /** 命中的是什么规则，写日志用。 */
-+    private String hitReason(RuleSet rs, byte[] dst, int port) {
++    private String hitReason(RuleSet rs, byte[] dst, int port, int sport) {
 +        String ipt = rs.ipPort.matchedIpText(dst);
 +        if (ipt != null) return "命中 IP 规则 " + ipt;
 +        String pt = rs.ipPort.matchedPortText(port);
 +        if (pt != null) return "命中端口规则 " + pt;
++        String st = rs.ipPort.matchedPortText(sport);
++        if (st != null) return "命中端口规则 " + st + "（本地端口）";
 +        return prefs.whitelistMode() ? "未命中白名单" : "放行";
 +    }
 +
      private void handleTcp(byte[] p, int off, int end, boolean v6, byte[] ip, int srcOff, int dstOff) {
          if (end - off < 20) return;
          int sport = PacketUtil.u16(p, off);
-@@ -470,9 +497,12 @@
+@@ -470,9 +500,12 @@
              int alen = v6 ? 16 : 4;
              byte[] src = Arrays.copyOfRange(ip, srcOff, srcOff + alen);
              byte[] dst = Arrays.copyOfRange(ip, dstOff, dstOff + alen);
@@ -4254,13 +4275,13 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +            // 自家老方案：SYN 时按 目标 IP 规则 / 端口规则（+ DNS 反查到的域名）判
 +            String hname = DnsUtil.lookupDomain(host(dst));
 +            RuleSet rs = rules.rules();
-+            boolean hit = rs.ipPort.matchesIp(dst) || rs.ipPort.matchesPort(dport);
-+            if (isBlocked(rs, dst, hname, dport)) {
-+                log(true, "TCP", dst, dport, hname, "", hitReason(rs, dst, dport));
++            boolean hit = rs.ipPort.matchesIp(dst) || rs.ipPort.matchesPort(dport) || rs.ipPort.matchesPort(sport);
++            if (isBlocked(rs, dst, hname, dport, sport)) {
++                log(true, "TCP", dst, dport, sport, hname, "", hitReason(rs, dst, dport, sport));
                  sendRst(v6, src, dst, sport, dport, seq + 1);
                  return;
              }
-@@ -481,17 +511,9 @@
+@@ -481,17 +514,9 @@
              ns.sndNext = random.nextInt() & 0xFFFFFFFFL;
              ns.peerAck = ns.sndNext;
              ns.app = resolveApp(PROTO_TCP, src, sport, dst, dport);
@@ -4276,11 +4297,11 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +            ns.domain = hname;
              tcpSessions.put(key, ns);
 -            if (prefs.logAllow()) log(false, "TCP", dst, dport, ns.domain, ns.app, d.reason);
-+            if (prefs.logAllow()) log(false, "TCP", dst, dport, ns.domain, ns.app, "放行");
++            if (prefs.logAllow()) log(false, "TCP", dst, dport, sport, ns.domain, ns.app, "放行");
              openChannel(ns);
              return;
          }
-@@ -508,34 +530,6 @@
+@@ -508,34 +533,6 @@
  
          if (payloadLen > 0 && seq == s.rcvNext) {
              if (s.outboxBytes > MAX_OUTBOX_BYTES) return; // 下游写不动，先不回 ACK，等对端重传
@@ -4315,7 +4336,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
              byte[] data = Arrays.copyOfRange(p, payloadOff, payloadOff + payloadLen);
              s.rcvNext = (s.rcvNext + payloadLen) & 0xFFFFFFFFL;
              enqueueUp(s, data);
-@@ -807,55 +801,51 @@
+@@ -807,55 +804,51 @@
              int alen = v6 ? 16 : 4;
              byte[] src = Arrays.copyOfRange(ip, srcOff, srcOff + alen);
              byte[] dst = Arrays.copyOfRange(ip, dstOff, dstOff + alen);
@@ -4367,7 +4388,7 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +                            byte[] pkt = PacketUtil.buildUdp(v6, dst, src, dport, sport, resp, 0, resp.length);
                              writeTun(pkt);
                          }
-+                        log(true, "UDP", dst, dport, qn, "", reason);
++                        log(true, "UDP", dst, dport, sport, qn, "", reason);
                          return;
                      }
                  }
@@ -4404,20 +4425,34 @@ diff -ruN -x build -x .gradle -x .git -x '*.gif' shana219/app/src/main/java/com/
 +            } else {
 +                // 其它 UDP 新连接：同样是按 目标 IP 规则 / 端口规则 判
 +                RuleSet rs = rules.rules();
-+                if (isBlocked(rs, dst, qname, dport)) {
-+                    log(true, "UDP", dst, dport, qname, "", hitReason(rs, dst, dport));
++                if (isBlocked(rs, dst, qname, dport, sport)) {
++                    log(true, "UDP", dst, dport, sport, qname, "", hitReason(rs, dst, dport, sport));
                      return;
                  }
              }
-@@ -882,7 +872,7 @@
+@@ -881,8 +874,8 @@
+                 });
                  s = ns;
                  if (prefs.logAllow()) {
-                     log(false, "UDP", dst, dport, qname,
+-                    log(false, "UDP", dst, dport, qname,
 -                            resolveApp(PROTO_UDP, src, sport, dst, dport), d.reason);
++                    log(false, "UDP", dst, dport, sport, qname,
 +                            resolveApp(PROTO_UDP, src, sport, dst, dport), "放行");
                  }
              } catch (Throwable t) {
                  return;
+@@ -946,9 +939,9 @@
+ 
+     // ---------------------------------------------------------------- 工具
+ 
+-    private void log(boolean blocked, String proto, byte[] ip, int port,
++    private void log(boolean blocked, String proto, byte[] ip, int port, int sport,
+                      String domain, String app, String reason) {
+-        LogStore.log(blocked, proto, host(ip), port, domain, app, reason);
++        LogStore.log(blocked, proto, host(ip), port, sport, domain, app, reason);
+     }
+ 
+     private String resolveApp(int proto, byte[] src, int sport, byte[] dst, int dport) {
 Binary files shana219/app/src/main/res/drawable-nodpi/shana_avatar.png and shana219new/app/src/main/res/drawable-nodpi/shana_avatar.png differ
 Binary files shana219/app/src/main/res/drawable-nodpi/shana_card_bg.jpg and shana219new/app/src/main/res/drawable-nodpi/shana_card_bg.jpg differ
 Binary files shana219/app/src/main/res/drawable-nodpi/shana_info_bg.jpg and shana219new/app/src/main/res/drawable-nodpi/shana_info_bg.jpg differ
